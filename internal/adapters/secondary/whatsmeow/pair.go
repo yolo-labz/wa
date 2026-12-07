@@ -26,7 +26,7 @@ import (
 
 	waClient "go.mau.fi/whatsmeow"
 
-	"github.com/mdp/qrterminal/v3"
+	"github.com/mdp/qrterminal/v4"
 
 	"github.com/yolo-labz/wa/v2/internal/app"
 	"github.com/yolo-labz/wa/v2/internal/domain"

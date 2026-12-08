@@ -73,7 +73,7 @@
         # unicode/norm} and hit exactly that).
         #
         # Recompute after either kind of change:
-        #   1. Set vendorHash = "sha256-lZOq2B46zxy/iz/d37U3HI/mYm1VtrGTi2f05ut5AAs=";
+        #   1. Set vendorHash = pkgs.lib.fakeHash;
         #   2. nix build .#default (fails with "got: sha256-...")
         #   3. Paste the new hash here
         #

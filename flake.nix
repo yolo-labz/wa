@@ -87,7 +87,7 @@
         # cucumber/godog acceptance runner (test-only import, but
         # buildGoModule vendors the whole module graph regardless of
         # subPackages, so a test-only dependency still moves this hash).
-        vendorHash = "sha256-yLr8ll1y1u2lj/O/AbaIiOsfRxVwJUaPFFONwqDmNKw=";
+        vendorHash = pkgs.lib.fakeHash;
 
         subPackages = ["cmd/wa" "cmd/wad"];
 

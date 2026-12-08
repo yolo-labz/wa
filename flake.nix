@@ -73,7 +73,7 @@
         # unicode/norm} and hit exactly that).
         #
         # Recompute after either kind of change:
-        #   1. Set vendorHash = pkgs.lib.fakeHash;
+        #   1. Set vendorHash = "sha256-lZOq2B46zxy/iz/d37U3HI/mYm1VtrGTi2f05ut5AAs=";
         #   2. nix build .#default (fails with "got: sha256-...")
         #   3. Paste the new hash here
         #
@@ -87,7 +87,7 @@
         # cucumber/godog acceptance runner (test-only import, but
         # buildGoModule vendors the whole module graph regardless of
         # subPackages, so a test-only dependency still moves this hash).
-        vendorHash = pkgs.lib.fakeHash;
+        vendorHash = "sha256-lZOq2B46zxy/iz/d37U3HI/mYm1VtrGTi2f05ut5AAs=";
 
         subPackages = ["cmd/wa" "cmd/wad"];
 

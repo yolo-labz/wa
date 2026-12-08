@@ -134,7 +134,15 @@ func addTool[In any](srv *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, any]
 		res, out, err := h(ctx, req, in)
 		var te *ToolError
 		if errors.As(err, &te) {
-			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: te.Error()}}}, te, nil
+			// go-sdk 1.9.0 stopped deriving StructuredContent from the handler's
+			// out value on an error result ("Skip for an error result too"), so
+			// the ToolError rides on the result itself and out stays nil: a
+			// non-nil out would be marshalled over it.
+			return &mcp.CallToolResult{
+				IsError:           true,
+				Content:           []mcp.Content{&mcp.TextContent{Text: te.Error()}},
+				StructuredContent: te,
+			}, nil, nil
 		}
 		return res, out, err
 	})

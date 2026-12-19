@@ -1,0 +1,8 @@
+# Fingerprints of gitleaks false positives (rule:file:line pinned to a commit).
+# All three are the same line: a constant bearer token in a Go test file that
+# authenticates only an in-process test server bound to 127.0.0.1:0
+# (newServerForTest -> NewEnvTokenAuth). The value is a fixture, not a credential.
+# It is one line seen in three commits: PR #37 branch commit and the two history commits.
+111d1564e5dcdb49da70bc0333a057d58cdfb0f3:internal/adapters/primary/rest/admin_route_test.go:generic-api-key:15
+579f5bb76db99824b68d488e145fba903e4452fc:internal/adapters/primary/rest/admin_route_test.go:generic-api-key:15
+95fb3df8e74e7cbfe8922a3151c16f83afcbcec0:internal/adapters/primary/rest/admin_route_test.go:generic-api-key:15

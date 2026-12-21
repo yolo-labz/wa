@@ -975,7 +975,20 @@ wa draft approve --id <id> [--decider cli|channel]
 wa draft reject --id <id> [--decider cli|channel] [--reason <text>]
 ```
 
-Drafts are messages staged for review (e.g. produced by `wa schedule send --kind create_draft` or an agent). `approve` releases the draft to the normal send path; `reject` discards it with an optional reason. `--decider` records who made the call (defaults to `cli`).
+Drafts are messages staged for review (e.g. produced by `wa schedule send --kind create_draft` or an agent). `approve` sends the stored message through the normal send path, once; `reject` discards it with an optional reason. `--decider` records who made the call (defaults to `cli`).
+
+**What `approve` does.** It runs the same checks as `wa send` (allowlist, block list, rate limits, warmup, recipient on WhatsApp). A refusal returns the usual error, sends nothing and leaves the draft `pending_review`, so you can fix the cause and approve again inside the 30-minute window. When the checks pass, the daemon marks the draft `approved` and then sends exactly the stored text or media file to the stored recipient. A draft that is already approved, rejected or expired answers -32109 and sends nothing. Only `send` and `send_media` drafts can be approved. A media draft that names a file outside the daemon media directory can be approved only on the daemon host.
+
+**The outcome.** `approve` returns the draft with its outcome, and `wa draft get --id <id>` shows it later:
+
+| `outcome` | Meaning |
+|---|---|
+| `accepted` | WhatsApp's server accepted the message. `messageId` and `acceptedAt` (unix seconds) are set. This is not a delivery or read receipt. |
+| `uncertain` | The message may have gone out: the confirmation never came, the daemon stopped mid-send, or the send is still running. `approve` reports -32023 when it sees this. Look in the chat; do not resend blindly. |
+| `failed` | The message never reached WhatsApp, or its server refused it. `outcomeDetail` names the error. The draft is used up: file a new one. |
+| absent, state `approved` | No send was attempted. A daemon from before approve-sends approved it. It is never sent later. |
+
+Nothing is retried, at any outcome or at the next start.
 
 **Labels (WhatsApp Business)**
 
@@ -1123,7 +1136,7 @@ Send-mode (default **draft** — the safe default):
 
 | Mode | `wa_send_message` / `wa_send_media` behaviour |
 |---|---|
-| `draft` | Files a human-review draft (audited `draft_create`, source `mcp`) and returns `draftId` + `pending_review`. Nothing is sent until you run `wa draft approve <id>` — the agent proposes, you dispose. |
+| `draft` | Files a human-review draft (audited `draft_create`, source `mcp`) and returns `draftId` + `pending_review`. Nothing is sent until you run `wa draft approve --id <id>`: the agent proposes, you dispose. |
 | `direct` | Sends immediately; allowlist + rate limits still apply daemon-side. |
 | `deny` | Send tools are not registered at all (read-only agent). |
 

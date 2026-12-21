@@ -231,7 +231,7 @@
       "name": "draft_state",
       "message": "draft state transition refused",
       "retryable": false,
-      "remediation": "Fetch the draft (draft.get) and act on its current state; only pending_review drafts can be approved or rejected."
+      "remediation": "Nothing was sent by this call. Fetch the draft (draft.get) and act on its current state: only a pending_review draft inside its 30-minute window can be approved or rejected. An approved draft was already released once; its outcome field says accepted, uncertain (check the chat, do not resend) or failed (file a new draft)."
     },
     {
       "code": -32111,

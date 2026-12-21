@@ -162,6 +162,8 @@ type DraftStore interface {
 	Put(ctx context.Context, d domain.Draft) error
 	Get(ctx context.Context, profile, id string) (domain.Draft, error)
 	List(ctx context.Context, profile string, state domain.DraftState, limit int) ([]domain.Draft, error)
+	// Approve is the at-most-once claim of the draft's send: of two concurrent
+	// calls exactly one succeeds, the other gets domain.ErrDraftState.
 	Approve(ctx context.Context, profile, id string, at time.Time, by domain.DraftDecider) (domain.Draft, error)
 	Reject(ctx context.Context, profile, id string, at time.Time, by domain.DraftDecider, reason string) (domain.Draft, error)
 	ExpireDue(ctx context.Context, profile string, at time.Time) (int, error)

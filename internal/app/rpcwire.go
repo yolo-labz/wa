@@ -22,6 +22,7 @@ const (
 	wireUnauthorized           int32 = -32099
 	wireInvalidParams          int32 = -32602
 	wirePolicyRefused          int32 = -32100
+	wireDraftState             int32 = -32109
 	wireIdempotencyCollision   int32 = -32101
 	wireMediaTooLarge          int32 = -32201
 	wireUnsupportedMessageType int32 = -32300
@@ -95,6 +96,8 @@ func RPCWire(err error) (code int32, msg string, reason domain.ErrorReason) {
 		return wireMessageUnknown, detail("MessageUnknown", err), domain.ReasonMessageNotFound
 	case errors.Is(err, domain.ErrMessageIDAmbiguous):
 		return wireMessageIDAmbiguous, detail("MessageIDAmbiguous", err), domain.ReasonInvalidParams
+	case errors.Is(err, domain.ErrDraftState):
+		return wireDraftState, detail("DraftState", err), domain.ReasonInvalidParams
 	}
 
 	// Errors carrying their own code (rpcErr, sockettest.RPCError, …).
@@ -155,6 +158,7 @@ func RPCWireErrors() []error {
 		domain.ErrPastMuteTimestamp, domain.ErrBlocked, domain.ErrNotAdmin, domain.ErrEmptyGroupPatch,
 		domain.ErrBroadcastForbidden, ErrNotAllowlisted, domain.ErrUpstreamError, domain.ErrMediaUnsupported,
 		domain.ErrMediaNotCached, domain.ErrMessageUnknown, domain.ErrMessageIDAmbiguous, domain.ErrSendUncertain,
+		domain.ErrDraftState,
 	}
 	out := make([]error, 0, len(sentinels)+len(execWire)+len(rpcErrCatalog))
 	out = append(out, sentinels...)

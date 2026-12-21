@@ -3,6 +3,8 @@ package porttest
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +24,9 @@ type DraftStoreFactory func(t *testing.T) app.DraftStore
 //	DS4 ExpireDue transitions all overdue drafts → expired in one call.
 //	DS5 List filters by state and respects limit.
 //	DS6 Double-approve returns ErrDraftState, store state unchanged.
+//	DS7 Approve stores outcome uncertain; a Put with the real one round-trips.
+//	DS8 Concurrent approves: exactly one succeeds.
+//	DS9 Approve refuses a draft past expires_at that was not swept.
 func RunDraftStoreContract(t *testing.T, factory DraftStoreFactory) {
 	t.Helper()
 	ctx := context.Background()
@@ -120,6 +125,56 @@ func RunDraftStoreContract(t *testing.T, factory DraftStoreFactory) {
 		_, err := s.Approve(ctx, "default", "d_06", now.Add(2*time.Minute), domain.DraftDeciderCLI)
 		if !errors.Is(err, domain.ErrDraftState) {
 			reportf(t, "DraftStore", "Approve", "DS6", "ErrDraftState", errString(err))
+		}
+	})
+
+	t.Run("DS7 Approve claims, Put settles", func(t *testing.T) {
+		s := factory(t)
+		_ = s.Put(ctx, mkDraft("d_07", now))
+		claimed, err := s.Approve(ctx, "default", "d_07", now.Add(time.Minute), domain.DraftDeciderCLI)
+		if err != nil {
+			t.Fatalf("Approve: %v", err)
+		}
+		if got, _ := s.Get(ctx, "default", "d_07"); got.Result.Outcome != domain.DraftOutcomeUncertain || got.Result.Detail == "" {
+			reportf(t, "DraftStore", "Approve", "DS7", "stored outcome uncertain", string(got.Result.Outcome))
+		}
+		claimed.Result = domain.DraftResult{Outcome: domain.DraftOutcomeAccepted, MessageID: "WAID-1", AcceptedAt: now.Unix() + 61, Detail: "x"}
+		if err := s.Put(ctx, claimed); err != nil {
+			t.Fatalf("Put: %v", err)
+		}
+		if got, _ := s.Get(ctx, "default", "d_07"); got != claimed {
+			t.Errorf("DS7 after Put: %+v, want %+v", got, claimed)
+		}
+	})
+
+	t.Run("DS8 Concurrent approve", func(t *testing.T) {
+		s := factory(t)
+		_ = s.Put(ctx, mkDraft("d_08", now))
+		var won atomic.Int32
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				_, err := s.Approve(ctx, "default", "d_08", now.Add(time.Minute), domain.DraftDeciderCLI)
+				if err == nil {
+					won.Add(1)
+				} else if !errors.Is(err, domain.ErrDraftState) {
+					t.Errorf("DS8 loser got %v, want ErrDraftState", err)
+				}
+			})
+		}
+		wg.Wait()
+		if n := won.Load(); n != 1 {
+			t.Errorf("DS8: %d approvals succeeded, want 1", n)
+		}
+	})
+
+	t.Run("DS9 Expired but not swept", func(t *testing.T) {
+		s := factory(t)
+		d := mkDraft("d_09", now)
+		_ = s.Put(ctx, d)
+		_, err := s.Approve(ctx, "default", "d_09", time.Unix(d.ExpiresAt, 0), domain.DraftDeciderCLI)
+		if !errors.Is(err, domain.ErrDraftState) {
+			reportf(t, "DraftStore", "Approve", "DS9", "ErrDraftState", errString(err))
 		}
 	})
 }

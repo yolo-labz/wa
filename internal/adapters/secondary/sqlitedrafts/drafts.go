@@ -24,8 +24,9 @@ func (s *Store) Put(ctx context.Context, d domain.Draft) error {
 	const q = `
 INSERT INTO drafts
     (id, profile, kind, payload_json, target_jid, state,
-     created_at, expires_at, decided_at, decided_by, reason)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     created_at, expires_at, decided_at, decided_by, reason,
+     outcome, message_id, accepted_at, outcome_detail)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
     profile      = excluded.profile,
     kind         = excluded.kind,
@@ -36,12 +37,17 @@ ON CONFLICT(id) DO UPDATE SET
     expires_at   = excluded.expires_at,
     decided_at   = excluded.decided_at,
     decided_by   = excluded.decided_by,
-    reason       = excluded.reason
+    reason       = excluded.reason,
+    outcome        = excluded.outcome,
+    message_id     = excluded.message_id,
+    accepted_at    = excluded.accepted_at,
+    outcome_detail = excluded.outcome_detail
 `
 	_, err := s.db.ExecContext(ctx, q,
 		d.ID, d.Profile, int(d.Kind), d.PayloadJSON,
 		d.TargetJID.String(), int(d.State),
 		d.CreatedAt, d.ExpiresAt, d.DecidedAt, string(d.DecidedBy), d.Reason,
+		string(d.Result.Outcome), string(d.Result.MessageID), d.Result.AcceptedAt, d.Result.Detail,
 	)
 	if err != nil {
 		return fmt.Errorf("sqlitedrafts: put: %w", err)
@@ -49,11 +55,15 @@ ON CONFLICT(id) DO UPDATE SET
 	return nil
 }
 
+// draftColumns is what scanDraft reads, in its order.
+const draftColumns = `id, profile, kind, payload_json, target_jid, state,
+       created_at, expires_at, decided_at, decided_by, reason,
+       outcome, message_id, accepted_at, outcome_detail`
+
 // Get implements app.DraftStore.
 func (s *Store) Get(ctx context.Context, profile, id string) (domain.Draft, error) {
 	const q = `
-SELECT id, profile, kind, payload_json, target_jid, state,
-       created_at, expires_at, decided_at, decided_by, reason
+SELECT ` + draftColumns + `
 FROM drafts
 WHERE profile = ? AND id = ?
 `
@@ -77,8 +87,7 @@ func (s *Store) List(ctx context.Context, profile string, state domain.DraftStat
 		return nil, fmt.Errorf("sqlitedrafts: List: invalid state %d", state)
 	}
 	const q = `
-SELECT id, profile, kind, payload_json, target_jid, state,
-       created_at, expires_at, decided_at, decided_by, reason
+SELECT ` + draftColumns + `
 FROM drafts
 WHERE profile = ? AND state = ?
 ORDER BY created_at ASC, id ASC
@@ -124,8 +133,7 @@ func (s *Store) ExpireDue(ctx context.Context, profile string, at time.Time) (in
 	defer func() { _ = tx.Rollback() }()
 
 	const sel = `
-SELECT id, profile, kind, payload_json, target_jid, state,
-       created_at, expires_at, decided_at, decided_by, reason
+SELECT ` + draftColumns + `
 FROM drafts
 WHERE profile = ? AND state = ? AND expires_at <= ?
 `
@@ -176,7 +184,8 @@ WHERE profile = ? AND id = ? AND state = ?
 
 // transition loads, applies fn via the domain state machine, and persists.
 // Wraps the read-modify-write in an IMMEDIATE transaction so concurrent
-// approve/reject is serialised.
+// approve/reject is serialised: of two approvals one sees
+// pending_review and the other sees approved.
 func (s *Store) transition(ctx context.Context, profile, id string, fn func(domain.Draft) (domain.Draft, error)) (domain.Draft, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -185,8 +194,7 @@ func (s *Store) transition(ctx context.Context, profile, id string, fn func(doma
 	defer func() { _ = tx.Rollback() }()
 
 	const sel = `
-SELECT id, profile, kind, payload_json, target_jid, state,
-       created_at, expires_at, decided_at, decided_by, reason
+SELECT ` + draftColumns + `
 FROM drafts
 WHERE profile = ? AND id = ?
 `
@@ -204,11 +212,13 @@ WHERE profile = ? AND id = ?
 	}
 	const upd = `
 UPDATE drafts
-SET state = ?, decided_at = ?, decided_by = ?, reason = ?
+SET state = ?, decided_at = ?, decided_by = ?, reason = ?,
+    outcome = ?, message_id = ?, accepted_at = ?, outcome_detail = ?
 WHERE profile = ? AND id = ?
 `
 	if _, err := tx.ExecContext(ctx, upd,
 		int(next.State), next.DecidedAt, string(next.DecidedBy), next.Reason,
+		string(next.Result.Outcome), string(next.Result.MessageID), next.Result.AcceptedAt, next.Result.Detail,
 		profile, id,
 	); err != nil {
 		return domain.Draft{}, fmt.Errorf("sqlitedrafts: update: %w", err)
@@ -228,10 +238,12 @@ func scanDraft(sc scanner) (domain.Draft, error) {
 	var (
 		id, profile, payload, targetJID, decidedBy, reason string
 		kindI, stateI                                      int
-		created, expires, decided                          int64
+		created, expires, decided, acceptedAt              int64
+		outcome, messageID, detail                         string
 	)
 	if err := sc.Scan(&id, &profile, &kindI, &payload, &targetJID, &stateI,
 		&created, &expires, &decided, &decidedBy, &reason,
+		&outcome, &messageID, &acceptedAt, &detail,
 	); err != nil {
 		return domain.Draft{}, err
 	}
@@ -261,5 +273,9 @@ func scanDraft(sc scanner) (domain.Draft, error) {
 		DecidedAt:   decided,
 		DecidedBy:   domain.DraftDecider(decidedBy),
 		Reason:      reason,
+		Result: domain.DraftResult{
+			Outcome: domain.DraftOutcome(outcome), MessageID: domain.MessageID(messageID),
+			AcceptedAt: acceptedAt, Detail: detail,
+		},
 	}, nil
 }

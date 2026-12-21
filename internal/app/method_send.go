@@ -104,18 +104,31 @@ func (d *Dispatcher) doSend(ctx context.Context, raw json.RawMessage) (json.RawM
 	if err := parseParams(raw, &p); err != nil {
 		return nil, err
 	}
+	res, err := d.sendText(ctx, p, nil)
+	if err != nil {
+		return nil, err
+	}
+	return marshalResult(res)
+}
+
+// claimFunc runs after every policy gate and immediately before the
+// transport. An error stops the send. draft.approve uses it to take the
+// draft's one send; a plain send passes nil.
+type claimFunc func(context.Context) error
+
+func (d *Dispatcher) sendText(ctx context.Context, p sendParams, claim claimFunc) (sendResult, error) {
 	if p.To == "" || p.Body == "" {
-		return nil, ErrInvalidParams
+		return sendResult{}, ErrInvalidParams
 	}
 
 	jid, err := domain.Parse(p.To)
 	if err != nil {
-		return nil, ErrInvalidJID
+		return sendResult{}, ErrInvalidJID
 	}
 
 	mentions, err := parseMentions(p.Mentions)
 	if err != nil {
-		return nil, err
+		return sendResult{}, err
 	}
 
 	ctx, span := observability.StartSend(ctx, d.profile, "send", p.To)
@@ -124,30 +137,36 @@ func (d *Dispatcher) doSend(ctx context.Context, raw json.RawMessage) (json.RawM
 	// Safety pipeline: allowlist + rate limiter + block-list.
 	jid, resolvedTo, err := d.guardSendFollowing(ctx, jid, p.FollowCanonical)
 	if err != nil {
-		return nil, err
+		return sendResult{}, err
 	}
 	// Humanize runs after EVERY policy gate: a refused send must not leak
 	// a typing indicator to the target.
 	if p.Humanize {
 		if err := d.humanizeBeforeSend(ctx, jid, len(p.Body)); err != nil {
-			return nil, err
+			return sendResult{}, err
 		}
 	}
 
 	msg := domain.TextMessage{Recipient: jid, Body: p.Body, Mentions: mentions}
+	res, err := d.transmit(ctx, "send", jid, msg, claim)
+	res.ResolvedTo = resolvedTo
+	return res, err
+}
+
+// transmit is the tail of a guarded send: claim, transport, audit.
+func (d *Dispatcher) transmit(ctx context.Context, method string, jid domain.JID, msg domain.Message, claim claimFunc) (sendResult, error) {
+	if claim != nil {
+		if err := claim(ctx); err != nil {
+			return sendResult{}, err
+		}
+	}
 	id, err := d.sender.Send(ctx, msg)
 	if err != nil {
 		d.recordAudit(ctx, jid, "error", auditErrDetail(err))
-		return nil, fmt.Errorf("send: %w", err)
+		return sendResult{}, fmt.Errorf("%s: %w", method, err)
 	}
-
 	d.recordAudit(ctx, jid, "ok", string(id))
-
-	return marshalResult(sendResult{
-		MessageID:  string(id),
-		Timestamp:  time.Now().Unix(),
-		ResolvedTo: resolvedTo,
-	})
+	return sendResult{MessageID: string(id), Timestamp: time.Now().Unix()}, nil
 }
 
 // handleSendMedia implements the "sendMedia" JSON-RPC method.
@@ -163,12 +182,20 @@ func (d *Dispatcher) doSendMedia(ctx context.Context, raw json.RawMessage) (json
 	if err := parseParams(raw, &p); err != nil {
 		return nil, err
 	}
+	res, err := d.sendMediaMessage(ctx, p, nil)
+	if err != nil {
+		return nil, err
+	}
+	return marshalResult(res)
+}
+
+func (d *Dispatcher) sendMediaMessage(ctx context.Context, p sendMediaParams, claim claimFunc) (sendResult, error) {
 	if p.To == "" {
-		return nil, ErrInvalidParams
+		return sendResult{}, ErrInvalidParams
 	}
 	path, err := d.confinePath(ctx, "sendMedia", p.Path)
 	if err != nil {
-		return nil, err
+		return sendResult{}, err
 	}
 
 	mime := p.Mime
@@ -196,7 +223,7 @@ func (d *Dispatcher) doSendMedia(ctx context.Context, raw json.RawMessage) (json
 	// rate-limit token, and is distinct from the adapter-side -32016 too-large
 	// on the wire. Recipient is set after this check (SourceValidate ignores it).
 	if err := msg.SourceValidate(); err != nil {
-		return nil, ErrInvalidParams
+		return sendResult{}, ErrInvalidParams
 	}
 	// Same boundary, same reason, for the audio-shape hints: `ptt` on an
 	// image is a malformed request, not a policy refusal. Checking it here
@@ -204,12 +231,12 @@ func (d *Dispatcher) doSendMedia(ctx context.Context, raw json.RawMessage) (json
 	// at -32602 instead of an opaque adapter-side wrap, and refuses before
 	// the request costs a rate-limit token or an upload.
 	if err := msg.AudioValidate(); err != nil {
-		return nil, ErrInvalidParams
+		return sendResult{}, ErrInvalidParams
 	}
 
 	jid, err := domain.Parse(p.To)
 	if err != nil {
-		return nil, ErrInvalidJID
+		return sendResult{}, ErrInvalidJID
 	}
 	msg.Recipient = jid
 
@@ -217,28 +244,17 @@ func (d *Dispatcher) doSendMedia(ctx context.Context, raw json.RawMessage) (json
 	defer span.End()
 
 	if err := d.guardSend(ctx, jid); err != nil {
-		return nil, err
+		return sendResult{}, err
 	}
-	// Humanize runs after EVERY policy gate (see doSend). Delay scales
+	// Humanize runs after EVERY policy gate (see sendText). Delay scales
 	// with the caption — the only typed content on a media send.
 	if p.Humanize {
 		if err := d.humanizeBeforeSend(ctx, jid, len(p.Caption)); err != nil {
-			return nil, err
+			return sendResult{}, err
 		}
 	}
 
-	id, err := d.sender.Send(ctx, msg)
-	if err != nil {
-		d.recordAudit(ctx, jid, "error", auditErrDetail(err))
-		return nil, fmt.Errorf("sendMedia: %w", err)
-	}
-
-	d.recordAudit(ctx, jid, "ok", string(id))
-
-	return marshalResult(sendResult{
-		MessageID: string(id),
-		Timestamp: time.Now().Unix(),
-	})
+	return d.transmit(ctx, "sendMedia", jid, msg, claim)
 }
 
 // handleReact implements the "react" JSON-RPC method.

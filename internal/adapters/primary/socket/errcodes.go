@@ -67,6 +67,9 @@ const (
 	// CodeIdempotencyCollision indicates a same-key replay with a different
 	// params_hash (FR-034a).
 	CodeIdempotencyCollision ErrorCode = -32101
+	// CodeDraftState indicates a draft is not in a state that allows the
+	// decision: already approved or rejected, or expired (FR-044).
+	CodeDraftState ErrorCode = -32109
 )
 
 // Feature 018 rate-limit / upstream codes (-32200..-32299).
@@ -150,6 +153,7 @@ var errCodeName = map[ErrorCode]string{
 	// Feature 018.
 	CodePolicyRefused:        "PolicyRefused",
 	CodeIdempotencyCollision: "IdempotencyCollision",
+	CodeDraftState:           "DraftState",
 	CodeRateLimited:          "RateLimited",
 	CodeMediaTooLarge:        "MediaTooLarge",
 

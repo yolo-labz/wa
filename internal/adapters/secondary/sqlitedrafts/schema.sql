@@ -1,4 +1,5 @@
 -- sqlitedrafts schema v1. Embedded via go:embed. Idempotent.
+-- migrate.go adds the outcome columns to new and old databases alike.
 
 CREATE TABLE IF NOT EXISTS drafts (
     id           TEXT PRIMARY KEY,

@@ -112,8 +112,7 @@ func NewScheduleFirer(cfg ScheduleFirerConfig) *ScheduleFirer {
 }
 
 // draftPayload is the minimal JSON shape persisted in a draft row for
-// kind=send / send_media, mirroring the params that the human reviewer
-// would replay via draft.approve.
+// kind=send / send_media: exactly what draft.approve sends.
 type draftPayload struct {
 	To      string `json:"to"`
 	Body    string `json:"body,omitempty"`
@@ -303,7 +302,7 @@ func (f *ScheduleFirer) createDraft(ctx context.Context, ss domain.ScheduledSend
 // before the write, may have been delivered: the row becomes send_uncertain
 // (never retried, never "failed") so a reschedule cannot duplicate it.
 func (f *ScheduleFirer) settleError(ctx context.Context, ss domain.ScheduledSend, cause error) {
-	if !errors.Is(cause, domain.ErrSendUncertain) && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
+	if !mayHaveSent(cause) {
 		f.markFailed(ctx, ss, cause)
 		return
 	}
@@ -318,6 +317,13 @@ func (f *ScheduleFirer) settleError(ctx context.Context, ss domain.ScheduledSend
 	f.logger().WarnContext(ctx, "schedule fire: send outcome uncertain, not retried",
 		slog.String("profile", ss.Profile()), slog.String("id", ss.ID()), slog.String("err", cause.Error()))
 	f.settle(ctx, ss, uncertain, "uncertain", reason)
+}
+
+// mayHaveSent reports whether a transport error leaves the outcome unknown: a
+// typed ErrSendUncertain, or a context end that cannot be placed before the
+// write.
+func mayHaveSent(err error) bool {
+	return errors.Is(err, domain.ErrSendUncertain) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func (f *ScheduleFirer) markFailed(ctx context.Context, ss domain.ScheduledSend, cause error) {

@@ -645,15 +645,11 @@ or which scheme it used.
     `sendMedia` and `jobs.get` text carry this rule.
   - *Errata 4 (14/11/2026): uncertain sends, the schedule claim, the sync budget, CLI exit
     codes.* Grounded in the implementation receipts and code of the cited commits (their
-    shas are the pre-squash heads; station A is `65a7305`, #50). **Status on main at the
-    time of writing:** item 1, the claim/replay contract of item 2 (up to "an unkeyed
-    retry ... can still duplicate", except the sentences marked *lands with A2*) and item
-    5 are in main (station A). Marked **lands with A2** (R2b: `-32024` and the waiter
-    rules), **lands with the station of `sync-subbudget-fix`** (item 3) and **lands with
-    D** (item 4) are the contract those PRs implement and are **not on main yet**; until
-    they merge, main answers as before (item 2: the wait running out is `-32603`, a
-    panicking first call gives its waiter `ErrIdempotencyInterrupted`; item 3: no
-    per-caller sub-budget; item 4: schedules are not at-most-once).
+    shas are the pre-squash heads). **All items shipped:** item 1 and the claim/replay
+    base of item 2 with station A (#50), the waiter rules of item 2 with A2 (#54), item
+    3 with B+C (#56, `sync-subbudget-fix` + R2c), item 4 with D (#57), item 5 with A
+    (#50). The remaining **lands with** markers name the station that shipped each
+    sentence, for the history, not open work.
     1. *`send_uncertain` (wire `-32023`, `error.data.reason:"send_uncertain"`,
        `error.data.message_id`).* Any error that can only occur after the frame may have
        been written is **never a plain failure and never resent automatically**. The
@@ -690,14 +686,16 @@ or which scheme it used.
        first call's result, so a retry during or after a hung-up send, which keeps running
        as a job (item 1), sends once and gets the original message id. The same key with
        different params is `ErrIdempotencyCollision` at once, without waiting.
-       **Lands with A2** (R2b, `WA-IDEMP-RPCWIRE`, `11e0a35`, `9055b04`): only
+       **A2** (#54; R2b `WA-IDEMP-RPCWIRE`, `11e0a35`, `9055b04`): only
        **one** follower per key waits; every
        further retry gets `-32024` at once. If the wait runs out, or another retry already
        waits, the caller gets **`-32024 idempotency_in_flight`** (reason `timed_out`,
        retryable, `domain.ErrIdempotencyInFlight`): "the first call with this key is still
        running: retry LATER with the SAME key (it will return the first call's result);
-       never use a new key. This is an error, not a result: it carries no `job_id`, so there
-       is nothing to poll." (On main today the wait running out answers `-32603`.) If the
+       never use a new key. This is an error, not a result: it arrives directly or as the
+       failure of the retry's own job, either way there is nothing to poll." (A retry
+       promoted past the 45 s deadline becomes its own job; if that job fails with
+       `-32024`, the first call is still running.) If the
        first call panics, the waiter gets `-32023 send_uncertain` with message id `unknown`
        (the frame may have gone out), not an interruption error. A follower whose first
        call ended with that call's own context error runs once itself, **except** when that
@@ -712,8 +710,8 @@ or which scheme it used.
        again. Other errors are not recorded (a failed first call lets the next retry run),
        as before. The registry is in-process, one per daemon. Caller rule is unchanged:
        an unkeyed retry after `timed_out` or `send_uncertain` can still duplicate.
-    3. *`sync.force` per-caller sub-budget (FR-116-24/25; lands with the station of
-       `sync-subbudget-fix`, not on main yet).* On top of the daemon pool (2
+    3. *`sync.force` per-caller sub-budget (FR-116-24/25; shipped with B+C, #56,
+       `sync-subbudget-fix`).* On top of the daemon pool (2
        concurrent pulls, 10 starts per rolling minute, queue 64) each scoped token
        (`CallerFrom(ctx).ID`) has **1 concurrent pull and 4 starts per rolling minute**
        (`maxCallerConcurrentPulls`, `maxCallerPullStartsPerMin`). The gate runs before the
@@ -731,7 +729,7 @@ or which scheme it used.
        store is budgeted, admin-scope tokens included**: `TokenPrincipal` never sets
        `Admin`, so a token's scope does not exempt it (`WA-SYNC-SUBBUDGET-FIX` M1). Receipts
        `WA-SYNC-FORCE-SUBBUDGET` (`b855982`) and `WA-SYNC-SUBBUDGET-FIX` (`61e0b00`).
-    4. *Schedule at-most-once (FR-110 schedule family; lands with D, not on main yet).*
+    4. *Schedule at-most-once (FR-110 schedule family; shipped with D, #57).*
        `scheduled_sends.state` gains
        **`sending` = 5 and `send_uncertain` = 6** (terminal); no migration (INTEGER, no
        CHECK). `ScheduledStore.Claim` is a compare-and-set `pending -> sending` that also
@@ -758,8 +756,7 @@ or which scheme it used.
        prints the job (`jobs.get`) and never calls the method again. Other methods keep
        their previous codes. Receipt `WA-CLI-POLL-ERROR-JOBID` (`9eb9463`).
   - *Errata 5 (14/11/2026): closing a `send_uncertain` schedule row, and seeing it from
-    MCP.* **Lands with D2** (follow-up PR after D, station of errata 4 item 4); none of it
-    is on main yet, and without D there is no `send_uncertain` row. Once D is in, a
+    MCP.* **Shipped with E** (#58, on D #57). A
     `send_uncertain` row (errata 4, item 4) is terminal and nothing moves it, so
     the default `open` list shows it first, forever, and 50 of them would hide every
     pending row. Decision (design `2026-11-14-schedule-resolve-design.md`, option (a)):
@@ -785,6 +782,9 @@ or which scheme it used.
        so an agent can see `send_uncertain` rows and is told to check `wa_get_thread`.
        It is the third mandated read tool outside the 12-tool send budget (with
        `wa_list_media`, `wa_get_media`; spec 111 §Risks, `global:tool-count-budget`).
+       The agent view swaps the daemon-host `mediaPath` for a boolean `hasMedia` and caps
+       `last_error` at 200 characters; `recipient` and `body` stay, the same fields
+       `schedule.list` already returns under read scope.
        **There is no `wa_schedule_resolve` tool**: closing a row is an operator action
        (CLI or REST, admin scope); revisit only on Pedro's ruling.
   - *Detached-context inventory and cancellation.* `Pair` currently ignores the caller

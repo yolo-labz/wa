@@ -58,10 +58,12 @@ func runCmd(t *testing.T, args ...string) (stdout, stderr string) {
 	// not leak. Easiest way: save flagProfile and restore.
 	savedProfile := flagProfile
 	savedSocket := flagSocket
+	savedRemote := flagRemote
 	savedJSON := flagJSON
 	defer func() {
 		flagProfile = savedProfile
 		flagSocket = savedSocket
+		flagRemote = savedRemote
 		flagJSON = savedJSON
 	}()
 	// Reset --json so a prior JSON-mode invocation does not leak.

@@ -445,8 +445,14 @@ func TestCLI_BudgetAndInterruptNameTheSendJob(t *testing.T) {
 	if code != exitOutcomeUnknown || err == nil || !strings.Contains(err.Error(), "slow-1") || !strings.Contains(err.Error(), "do not resend") {
 		t.Errorf("budget: code %d err %v", code, err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
-	defer cancel()
+	// Interrupt from the first poll: a timer can fire during the handshake,
+	// before there is a job to name.
+	ctx, interrupt := context.WithCancel(t.Context())
+	defer interrupt()
+	fd.on("jobs.get", func(json.RawMessage) (any, *rpcError) {
+		interrupt()
+		return map[string]any{"job_id": "slow-1", "state": "running"}, nil
+	})
 	_, code, err = callJob(ctx, fd.path(), "send", map[string]any{}, time.Minute)
 	if code != 130 || err == nil || !strings.Contains(err.Error(), "slow-1") || !strings.Contains(err.Error(), "do not resend") {
 		t.Errorf("interrupt: code %d err %v", code, err)

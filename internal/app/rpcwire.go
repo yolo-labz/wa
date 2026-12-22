@@ -96,8 +96,6 @@ func RPCWire(err error) (code int32, msg string, reason domain.ErrorReason) {
 		return wireMessageUnknown, detail("MessageUnknown", err), domain.ReasonMessageNotFound
 	case errors.Is(err, domain.ErrMessageIDAmbiguous):
 		return wireMessageIDAmbiguous, detail("MessageIDAmbiguous", err), domain.ReasonInvalidParams
-	case errors.Is(err, domain.ErrDraftState):
-		return wireDraftState, detail("DraftState", err), domain.ReasonInvalidParams
 	}
 
 	// Errors carrying their own code (rpcErr, sockettest.RPCError, …).
@@ -158,7 +156,6 @@ func RPCWireErrors() []error {
 		domain.ErrPastMuteTimestamp, domain.ErrBlocked, domain.ErrNotAdmin, domain.ErrEmptyGroupPatch,
 		domain.ErrBroadcastForbidden, ErrNotAllowlisted, domain.ErrUpstreamError, domain.ErrMediaUnsupported,
 		domain.ErrMediaNotCached, domain.ErrMessageUnknown, domain.ErrMessageIDAmbiguous, domain.ErrSendUncertain,
-		domain.ErrDraftState,
 	}
 	out := make([]error, 0, len(sentinels)+len(execWire)+len(rpcErrCatalog))
 	out = append(out, sentinels...)
@@ -172,7 +169,8 @@ func RPCWireErrors() []error {
 }
 
 // execWire maps the executor's refusals (FR-116-16), plain errors in
-// executor.go, to their wire rows; a row without msg carries detail.
+// executor.go, and a refused draft decision to their wire rows; a row
+// without msg carries detail.
 var execWire = []struct {
 	err       error
 	code      int32
@@ -185,6 +183,7 @@ var execWire = []struct {
 	{domain.ErrIdempotencyInFlight, wireIdempotencyInFlight, "IdempotencyInFlight", "", domain.ReasonTimedOut},
 	{ErrAsyncNotJob, wireInvalidParams, "InvalidParams", "", domain.ReasonInvalidParams},
 	{ErrUnclassifiedMethod, wireInvalidParams, "InvalidParams", "", domain.ReasonInvalidParams},
+	{domain.ErrDraftState, wireDraftState, "DraftState", "", domain.ReasonInvalidParams},
 	{ErrPrincipalInvalid, wireUnauthorized, "", "unauthorized", domain.ReasonScopeInsufficient},
 	{ErrInternal, wireInternalError, "", MsgInternalError, domain.ReasonInternal}, // a recovered panic; its text stays in the log
 }

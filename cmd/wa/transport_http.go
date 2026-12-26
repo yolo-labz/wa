@@ -123,13 +123,12 @@ func callRemote(ctx context.Context, remoteURL, token, method string, params any
 	// Codex review §MEDIUM (PR #111): read cap+1 so we can detect
 	// oversized bodies and return a specific error instead of silently
 	// truncating + producing an ambiguous JSON decode error.
-	const respBodyCap = 16 << 20 // 16 MiB
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, respBodyCap+1))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, 1, fmt.Errorf("read response: %w", err)
 	}
-	if len(respBody) > respBodyCap {
-		return nil, 70, fmt.Errorf("remote response exceeds %d-byte cap", respBodyCap)
+	if len(respBody) > maxResponseBytes {
+		return nil, 70, fmt.Errorf("remote response exceeds %d-byte cap", maxResponseBytes)
 	}
 
 	switch {

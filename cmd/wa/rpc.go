@@ -103,11 +103,30 @@ func call(conn net.Conn, method string, params any) (json.RawMessage, *rpcError,
 	return callOn(conn, bufio.NewReader(conn), method, params)
 }
 
+// maxResponseBytes bounds one answer of the daemon, the same on the socket and
+// over HTTP.
+const maxResponseBytes = 16 << 20 // 16 MiB
+
+// readFrame reads one '\n'-terminated answer. It gives up as soon as the answer
+// is larger than maxResponseBytes, so a broken peer cannot fill the memory.
+func readFrame(br *bufio.Reader) ([]byte, error) {
+	var frame []byte
+	for {
+		part, err := br.ReadSlice('\n')
+		if len(frame)+len(part) > maxResponseBytes {
+			return nil, fmt.Errorf("the answer exceeds the %d-byte limit", maxResponseBytes)
+		}
+		frame = append(frame, part...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return frame, err
+		}
+	}
+}
+
 // callOn sends one JSON-RPC request on an already-dialled, already-handshaked
-// connection and reads exactly one '\n'-delimited response frame from br. The
-// frame can be large: a job result is up to 1 MiB, so a bufio.Scanner with its
-// 64 KiB default does not work here. br MUST be the only reader over conn so no
-// pipelined response bytes are lost between successive calls.
+// connection and reads exactly one '\n'-delimited response frame from br. br
+// MUST be the only reader over conn so no pipelined response bytes are lost
+// between successive calls.
 //
 // Returns (result, rpcError, transportError): a non-nil rpcError is a
 // well-formed JSON-RPC error from the daemon; a non-nil transportError is a
@@ -132,7 +151,7 @@ func callOn(conn net.Conn, br *bufio.Reader, method string, params any) (json.Ra
 		return nil, nil, fmt.Errorf("write request: %w", err)
 	}
 
-	line, err := br.ReadBytes('\n')
+	line, err := readFrame(br)
 	if errors.Is(err, io.EOF) && len(line) == 0 {
 		return nil, nil, errors.New("read response: connection closed")
 	}

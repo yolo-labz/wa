@@ -67,6 +67,10 @@ func (s *auditHistoryContainer) GetRawProto(ctx context.Context, chatJID, messag
 	return "", nil, os.ErrNotExist
 }
 
+func (s *auditHistoryContainer) GetMessageIdentity(_ context.Context, chat domain.JID, _ domain.MessageID) (string, bool, int64, error) {
+	return "", false, 0, os.ErrNotExist
+}
+
 func (s *auditHistoryContainer) GetSender(ctx context.Context, messageID string) (string, error) {
 	return "", os.ErrNotExist
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -130,6 +131,106 @@ func TestMigrationHistoryPopulated(t *testing.T) {
 	}
 	if !sawReal {
 		t.Fatal("migration_history has no v4/up row with a non-empty backup_path")
+	}
+}
+
+func TestOpenDoesNotRepeatMigrations(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		upgradeV8   bool
+		wantBackups int
+	}{
+		{name: "fresh", wantBackups: BackupRetention},
+		{name: "upgrade from v8", upgradeV8: true, wantBackups: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "messages.db")
+			backupsDir := filepath.Join(dir, "backups")
+			if tc.upgradeV8 {
+				seedV8DB(t, dbPath)
+			}
+
+			rows, backups := openAndCountMigrations(t, dbPath, backupsDir)
+			if rows != len(backedUpSteps) || len(backups) != tc.wantBackups {
+				t.Errorf("first open: got %d history rows and %d backups, want %d and %d",
+					rows, len(backups), len(backedUpSteps), tc.wantBackups)
+			}
+			if tc.upgradeV8 && len(backups) == 1 {
+				db, err := sql.Open("sqlite", "file:"+backups[0]+"?mode=ro")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = db.Close() })
+				if version := userVersion(t, db); version != 8 {
+					t.Errorf("pre-upgrade backup user_version = %d, want 8", version)
+				}
+			}
+
+			for restart := 1; restart <= 3; restart++ {
+				gotRows, gotBackups := openAndCountMigrations(t, dbPath, backupsDir)
+				if gotRows != rows {
+					t.Errorf("restart %d: got %d history rows, want %d", restart, gotRows, rows)
+				}
+				if !slices.Equal(gotBackups, backups) {
+					t.Errorf("restart %d: got %d backups, want the original %d files",
+						restart, len(gotBackups), len(backups))
+				}
+			}
+		})
+	}
+}
+
+func openAndCountMigrations(t *testing.T, dbPath, backupsDir string) (int, []string) {
+	t.Helper()
+	ctx := t.Context()
+	store, err := OpenWithBackups(ctx, dbPath, backupsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if version := userVersion(t, store.db); version != 9 {
+		t.Errorf("user_version = %d, want 9", version)
+	}
+	var rows int
+	if err := store.db.QueryRowContext(ctx, "SELECT count(*) FROM migration_history").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	backups, err := filepath.Glob(filepath.Join(backupsDir, "messages.db.*.bak"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows, backups
+}
+
+func seedV8DB(t *testing.T, dbPath string) {
+	t.Helper()
+	if err := seedV3DB(t, dbPath); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	for _, step := range backedUpSteps {
+		if step.version > 8 {
+			break
+		}
+		if err := applyBackedUpStep(t.Context(), db, nil, step.version, step.up); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if version := userVersion(t, db); version != 8 {
+		t.Fatalf("seeded user_version = %d, want 8", version)
 	}
 }
 

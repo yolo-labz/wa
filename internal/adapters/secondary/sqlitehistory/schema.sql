@@ -1,5 +1,5 @@
--- sqlitehistory schema v1. Embedded via go:embed and executed once on
--- first Open(). All statements are idempotent.
+-- sqlitehistory schema v1. Apply only while user_version is 0:
+-- the final PRAGMA sets it to 1.
 
 CREATE TABLE IF NOT EXISTS messages (
     rowid       INTEGER PRIMARY KEY AUTOINCREMENT,

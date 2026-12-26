@@ -87,6 +87,7 @@ type historyContainer interface {
 	// passing a record whose InteractiveJSON is nil, which stores SQL NULL.
 	InsertRawInteractive(ctx context.Context, rec domain.HistoryRecord) error
 	GetRawProto(ctx context.Context, chatJID, messageID string) (selectedChat string, rawProto []byte, err error)
+	GetMessageIdentity(ctx context.Context, chat domain.JID, id domain.MessageID) (sender string, fromMe bool, ts int64, err error)
 	GetSender(ctx context.Context, messageID string) (senderJID string, err error)
 	// PutReceipt persists a delivery/read receipt; GetThread reads a chat's
 	// messages + receipts. Together they back the app.ThreadReader the
@@ -132,6 +133,8 @@ type Adapter struct {
 	history   historyContainer
 	allowlist *domain.Allowlist
 	auditBuf  *auditRingBuffer
+
+	mediaRetries mediaRetryState
 
 	// recoveryPending/recoveryInFlight coordinate the peer-assisted
 	// app-state recovery fallback (issue #381): one bounded waiter per

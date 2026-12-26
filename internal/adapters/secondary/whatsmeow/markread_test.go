@@ -48,6 +48,10 @@ func (s *stubHistory) GetRawProto(ctx context.Context, chatJID, messageID string
 	return "", nil, os.ErrNotExist
 }
 
+func (s *stubHistory) GetMessageIdentity(_ context.Context, chat domain.JID, _ domain.MessageID) (string, bool, int64, error) {
+	return "", false, 0, os.ErrNotExist
+}
+
 func (s *stubHistory) GetSender(ctx context.Context, messageID string) (string, error) {
 	if s.err != nil {
 		return "", s.err

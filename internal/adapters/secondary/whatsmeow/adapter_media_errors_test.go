@@ -15,11 +15,13 @@ import (
 )
 
 // mediaHistory is a configurable historyContainer stub for media.download
-// error-path tests. Only GetRawProto is exercised; the rest are no-ops.
+// and refresh tests. Only scoped media lookup and identity are populated.
 type mediaHistory struct {
 	chatJID  string
 	rawProto []byte
 	err      error
+	sender   string
+	fromMe   bool
 }
 
 func (s *mediaHistory) LoadMore(ctx context.Context, chat domain.JID, before domain.MessageID, limit int) ([]domain.Message, error) {
@@ -40,6 +42,13 @@ func (s *mediaHistory) InsertRawInteractive(_ context.Context, _ domain.HistoryR
 
 func (s *mediaHistory) GetRawProto(ctx context.Context, chatJID, messageID string) (string, []byte, error) {
 	return s.chatJID, s.rawProto, s.err
+}
+
+func (s *mediaHistory) GetMessageIdentity(_ context.Context, chat domain.JID, _ domain.MessageID) (string, bool, int64, error) {
+	if chat.String() != s.chatJID || s.err != nil {
+		return "", false, 0, os.ErrNotExist
+	}
+	return s.sender, s.fromMe, 0, nil
 }
 
 func (s *mediaHistory) GetSender(ctx context.Context, messageID string) (string, error) {

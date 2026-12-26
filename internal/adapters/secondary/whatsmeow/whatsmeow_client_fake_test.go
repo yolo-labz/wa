@@ -61,6 +61,7 @@ type fakeWhatsmeowClient struct {
 	GroupInfoMap        map[string]*waTypes.GroupInfo
 	DeleteMediaFn       func(ctx context.Context, mt waClient.MediaType, dp string, hash []byte, handle string) error
 	DownloadAnyFn       func(ctx context.Context, msg *waE2E.Message) ([]byte, error)
+	SendMediaRetryFn    func(ctx context.Context, info *waTypes.MessageInfo, key []byte) error
 	UploadFn            func(ctx context.Context, plaintext []byte, mt waClient.MediaType) (waClient.UploadResponse, error)
 
 	// Business / appstate.
@@ -525,6 +526,13 @@ func (f *fakeWhatsmeowClient) DeleteMedia(ctx context.Context, appInfo waClient.
 		return f.DeleteMediaFn(ctx, appInfo, directPath, encFileHash, encHandle)
 	}
 	return nil
+}
+
+func (f *fakeWhatsmeowClient) SendMediaRetryReceipt(ctx context.Context, info *waTypes.MessageInfo, key []byte) error {
+	if f.SendMediaRetryFn != nil {
+		return f.SendMediaRetryFn(ctx, info, key)
+	}
+	return errors.New("fake: SendMediaRetryReceipt not stubbed")
 }
 
 func (f *fakeWhatsmeowClient) DownloadAny(ctx context.Context, msg *waE2E.Message) ([]byte, error) {

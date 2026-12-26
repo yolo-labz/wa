@@ -101,6 +101,10 @@ const (
 	// CodeMessageIDAmbiguous refuses an unqualified ID that exists in more
 	// than one chat. The caller must retry with the chat qualifier.
 	CodeMessageIDAmbiguous ErrorCode = -32303
+	// CodeMediaGone means the phone no longer has the media.
+	CodeMediaGone ErrorCode = -32304
+	// CodeMediaRetryUnavailable means no usable refreshed path was obtained.
+	CodeMediaRetryUnavailable ErrorCode = -32305
 )
 
 // Compile-time assertion: no server code falls in the -32011..-32099 reserved
@@ -162,4 +166,6 @@ var errCodeName = map[ErrorCode]string{
 	CodeMediaNotCached:         "MediaNotCached",
 	CodeMessageUnknown:         "MessageUnknown",
 	CodeMessageIDAmbiguous:     "MessageIDAmbiguous",
+	CodeMediaGone:              "MediaGone",
+	CodeMediaRetryUnavailable:  "MediaRetryUnavailable",
 }

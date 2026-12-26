@@ -32,11 +32,14 @@ const (
 	ReasonUpstreamError     ErrorReason = "upstream_error"
 	ReasonSendUncertain     ErrorReason = "send_uncertain"
 	ReasonInternal          ErrorReason = "internal"
+
+	ReasonMediaGone             ErrorReason = "media_gone"
+	ReasonMediaRetryUnavailable ErrorReason = "media_retry_unavailable"
 )
 
 var errorReasons = []ErrorReason{
 	ReasonMessageNotFound, ReasonMediaNotFound, ReasonMediaNotCached, ReasonMediaUnsupported,
-	ReasonMediaTooLarge, ReasonNotAllowlisted, ReasonPolicyRefused, ReasonScopeInsufficient,
+	ReasonMediaGone, ReasonMediaRetryUnavailable, ReasonMediaTooLarge, ReasonNotAllowlisted, ReasonPolicyRefused, ReasonScopeInsufficient,
 	ReasonNotPaired, ReasonSessionWiped, ReasonDisconnected, ReasonRateLimited, ReasonWarmupActive,
 	ReasonInvalidParams, ReasonStorageUnwritable, ReasonJobNotFound, ReasonTimedOut,
 	ReasonCapacityExceeded, ReasonUpstreamError, ReasonSendUncertain, ReasonInternal,

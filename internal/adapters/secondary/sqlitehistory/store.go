@@ -161,13 +161,7 @@ func OpenWithBackups(ctx context.Context, dbPath, backupsDir string) (*Store, er
 		return nil, fmt.Errorf("sqlitehistory: ping: %w", err)
 	}
 
-	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
-		_ = db.Close()
-		_ = lock.Close()
-		return nil, fmt.Errorf("sqlitehistory: apply schema: %w", err)
-	}
-
-	// Apply pending migrations (v1→v2 adds media_type, caption, etc.).
+	// Initialize the schema if needed, then apply pending migrations.
 	opts := &MigrateOpts{DBPath: dbPath, BackupsDir: backupsDir}
 	if err := migrateIfNeeded(ctx, db, opts); err != nil {
 		_ = db.Close()

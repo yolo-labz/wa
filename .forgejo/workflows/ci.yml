@@ -82,6 +82,8 @@ jobs:
           # v2.12.2 at /usr/local/bin/golangci-lint; the default install mode
           # downloads from github.com releases, which 504s.
           install-mode: none
+          # Cold package loading hit 10m; leave 5m for the rest of the job.
+          args: --timeout=15m
       - name: Status bridge → GitHub (forgejo/lint)
         if: always()
         continue-on-error: true

@@ -509,6 +509,7 @@ or which scheme it used.
   reason catalog from `app.RPCWire` and `internal/app/errors.go`, one row per sentinel/
   refusal, extending it for catalog entries as needed: `message_not_found`,
   `media_not_found`, `media_not_cached`, `media_unsupported`, `media_too_large`,
+  `media_gone`, `media_retry_unavailable`,
   `not_allowlisted`, `policy_refused`, `scope_insufficient`, `not_paired`,
   `session_wiped`, `disconnected`, `rate_limited`, `warmup_active`, `invalid_params`,
   `storage_unwritable`, `job_not_found`, `timed_out`, `capacity_exceeded`,

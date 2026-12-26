@@ -332,6 +332,20 @@
       "remediation": "The message id exists in multiple chats; retry media.download with the chat qualifier."
     },
     {
+      "code": -32304,
+      "name": "media_gone",
+      "message": "MediaGone",
+      "retryable": false,
+      "remediation": "The phone no longer has the file. Retrying this message will not restore it."
+    },
+    {
+      "code": -32305,
+      "name": "media_retry_unavailable",
+      "message": "MediaRetryUnavailable",
+      "retryable": true,
+      "remediation": "The phone did not provide a usable upload. If the phone was offline or the refresh limit was reached, try again later."
+    },
+    {
       "code": -32118,
       "name": "webhook_not_found",
       "message": "webhook not found",

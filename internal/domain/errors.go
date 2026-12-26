@@ -119,6 +119,12 @@ var (
 	// socket boundary. Issue #102.
 	ErrMediaNotCached = errors.New("domain: message proto not cached")
 
+	// ErrMediaGone means the phone confirmed it no longer has the file.
+	ErrMediaGone = errors.New("the phone no longer has the file; retrying will not restore it")
+
+	// ErrMediaRetryUnavailable means a refresh did not supply a usable link.
+	ErrMediaRetryUnavailable = errors.New("media refresh unavailable")
+
 	// ErrMessageIDAmbiguous means an unqualified message-id lookup matched
 	// more than one chat. Callers must supply the chat; choosing either row
 	// could expose another conversation's bytes or metadata. Issue #383.

@@ -29,6 +29,8 @@ const (
 	wireMediaNotCached         int32 = -32301
 	wireMessageUnknown         int32 = -32302
 	wireMessageIDAmbiguous     int32 = -32303
+	wireMediaGone              int32 = -32304
+	wireMediaRetryUnavailable  int32 = -32305
 	wireInternalError          int32 = -32603
 )
 
@@ -101,14 +103,9 @@ func rpcWireUnclassified(err error) (code int32, msg string, reason domain.Error
 		// -32000 is a shared slot with PeerCredRejected / ProtocolMismatch
 		// per the JSON-RPC v2 contract; the message disambiguates.
 		return wireUpstreamError, "upstream_error: " + err.Error(), domain.ReasonUpstreamError
-	case errors.Is(err, domain.ErrMediaUnsupported):
-		return wireUnsupportedMessageType, detail("UnsupportedMessageType", err), domain.ReasonMediaUnsupported
-	case errors.Is(err, domain.ErrMediaNotCached):
-		return wireMediaNotCached, detail("MediaNotCached", err), domain.ReasonMediaNotCached
-	case errors.Is(err, domain.ErrMessageUnknown):
-		return wireMessageUnknown, detail("MessageUnknown", err), domain.ReasonMessageNotFound
-	case errors.Is(err, domain.ErrMessageIDAmbiguous):
-		return wireMessageIDAmbiguous, detail("MessageIDAmbiguous", err), domain.ReasonInvalidParams
+	}
+	if code, msg, reason := mediaLookupWire(err); code != 0 {
+		return code, msg, reason
 	}
 
 	// Errors carrying their own code (rpcErr, sockettest.RPCError, …).
@@ -137,6 +134,25 @@ func rpcWireUnclassified(err error) (code int32, msg string, reason domain.Error
 	}
 
 	return execOrInternal(err)
+}
+
+func mediaLookupWire(err error) (int32, string, domain.ErrorReason) {
+	switch {
+	case errors.Is(err, domain.ErrMediaUnsupported):
+		return wireUnsupportedMessageType, detail("UnsupportedMessageType", err), domain.ReasonMediaUnsupported
+	case errors.Is(err, domain.ErrMediaNotCached):
+		return wireMediaNotCached, detail("MediaNotCached", err), domain.ReasonMediaNotCached
+	case errors.Is(err, domain.ErrMessageUnknown):
+		return wireMessageUnknown, detail("MessageUnknown", err), domain.ReasonMessageNotFound
+	case errors.Is(err, domain.ErrMessageIDAmbiguous):
+		return wireMessageIDAmbiguous, detail("MessageIDAmbiguous", err), domain.ReasonInvalidParams
+	case errors.Is(err, domain.ErrMediaGone):
+		return wireMediaGone, detail("MediaGone", err), domain.ReasonMediaGone
+	case errors.Is(err, domain.ErrMediaRetryUnavailable):
+		return wireMediaRetryUnavailable, detail("MediaRetryUnavailable", err), domain.ReasonMediaRetryUnavailable
+	default:
+		return 0, "", ""
+	}
 }
 
 // sendUncertainMessage names the message id and withholds the cause (an ack
@@ -169,6 +185,7 @@ func RPCWireErrors() []error {
 		domain.ErrPastMuteTimestamp, domain.ErrBlocked, domain.ErrNotAdmin, domain.ErrEmptyGroupPatch,
 		domain.ErrBroadcastForbidden, ErrNotAllowlisted, domain.ErrUpstreamError, domain.ErrMediaUnsupported,
 		domain.ErrMediaNotCached, domain.ErrMessageUnknown, domain.ErrMessageIDAmbiguous, domain.ErrSendUncertain,
+		domain.ErrMediaGone, domain.ErrMediaRetryUnavailable,
 	}
 	out := make([]error, 0, len(sentinels)+len(execWire)+len(rpcErrCatalog))
 	out = append(out, sentinels...)

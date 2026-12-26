@@ -37,6 +37,9 @@ var remediations = map[domain.ErrorReason]string{
 	domain.ReasonUpstreamError:     "A dependency failed or is not enabled on this daemon (WhatsApp, an adapter, a flag-gated method). Check wa_status, retry once, then ask the operator.",
 	domain.ReasonSendUncertain:     "Send outcome uncertain: the message may have been sent. Do not resend blindly; check the thread (wa_get_thread / wa_search_messages) before any resend.",
 	domain.ReasonInternal:          "Internal daemon error; the detail is in the daemon log. Check wa_status, retry at most once, then report it to the operator.",
+
+	domain.ReasonMediaGone:             "The phone no longer has the file. Do not retry this message.",
+	domain.ReasonMediaRetryUnavailable: "The phone did not supply a usable upload. If it was offline or the refresh limit was reached, try again later.",
 }
 
 // inFlightCode is -32024 IdempotencyInFlight, an error and never a result; the

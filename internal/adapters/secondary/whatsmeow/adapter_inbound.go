@@ -29,6 +29,10 @@ import (
 //   - false: the event could not be queued (buffer full, clientCtx
 //     cancelled). whatsmeow will NOT ack; upstream will redeliver.
 func (a *Adapter) handleWAEvent(rawEvt any) bool {
+	if evt, ok := rawEvt.(*events.MediaRetry); ok {
+		a.mediaRetries.deliver(evt)
+		return true
+	}
 	if a.preDispatch(rawEvt) {
 		return true
 	}

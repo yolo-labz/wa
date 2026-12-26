@@ -162,6 +162,8 @@ var deliberatelyGeneric = map[int]string{
 	-32116: "transcribe_failed: a runtime backend failure with no sysexits home — the download " +
 		"itself succeeded, so the hint carries the remedy instead of the exit code",
 	-32301: "media_not_cached: likewise runtime; the hint points at `wa migrate` / a re-sync",
+	-32304: "media_gone: the phone no longer has the file; cannot recover it from this message",
+	-32305: "media_retry_unavailable: the daemon did not receive a usable upload; may work later",
 	-32005: "subscription_closed: a stream frame, not an RPC response; cmd_subscribe.go exits 0 on it",
 	-32006: "pong_timeout: a stream frame; cmd_subscribe.go exits 12 on it",
 	-32007: "stream_drop: a stream frame; cmd_subscribe.go keeps reading after it",

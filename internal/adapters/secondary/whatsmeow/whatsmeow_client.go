@@ -98,6 +98,7 @@ type whatsmeowClient interface {
 	// decrypted payload. Feature 017 FR-050..FR-053.
 	DeleteMedia(ctx context.Context, appInfo waClient.MediaType, directPath string, encFileHash []byte, encHandle string) error
 	DownloadAny(ctx context.Context, msg *waE2E.Message) ([]byte, error)
+	SendMediaRetryReceipt(ctx context.Context, info *waTypes.MessageInfo, mediaKey []byte) error
 
 	// Group metadata.
 	GetJoinedGroups(ctx context.Context) ([]*waTypes.GroupInfo, error)

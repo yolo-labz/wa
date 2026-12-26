@@ -19,10 +19,11 @@ import (
 // pinned too — it is what a human reads in `wa`'s stderr.
 func TestRPCWireMatchesSocketCodes(t *testing.T) {
 	cases := []struct {
-		name     string
-		err      error
-		wantCode ErrorCode
-		wantMsg  string
+		name       string
+		err        error
+		wantCode   ErrorCode
+		wantMsg    string
+		wantReason domain.ErrorReason
 	}{
 		{
 			name:     "ErrMessageTooLarge",
@@ -105,6 +106,20 @@ func TestRPCWireMatchesSocketCodes(t *testing.T) {
 			wantMsg:  "MessageIDAmbiguous: lookup: domain: message id is ambiguous across chats",
 		},
 		{
+			name:       "ErrMediaGone",
+			err:        domain.ErrMediaGone,
+			wantCode:   CodeMediaGone,
+			wantMsg:    "MediaGone: the phone no longer has the file; retrying will not restore it",
+			wantReason: domain.ReasonMediaGone,
+		},
+		{
+			name:       "ErrMediaRetryUnavailable",
+			err:        fmt.Errorf("%w: phone did not answer in time; try again later", domain.ErrMediaRetryUnavailable),
+			wantCode:   CodeMediaRetryUnavailable,
+			wantMsg:    "MediaRetryUnavailable: media refresh unavailable: phone did not answer in time; try again later",
+			wantReason: domain.ReasonMediaRetryUnavailable,
+		},
+		{
 			// Coded errors keep their own code and their own text — the
 			// wire strings this adapter has always emitted.
 			name:     "coded error keeps its code",
@@ -124,7 +139,10 @@ func TestRPCWireMatchesSocketCodes(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			code, msg, _ := app.RPCWire(tc.err)
+			code, msg, reason := app.RPCWire(tc.err)
+			if tc.wantReason != "" && reason != tc.wantReason {
+				t.Errorf("reason = %q, want %q", reason, tc.wantReason)
+			}
 			if code != int32(tc.wantCode) {
 				t.Errorf("code = %d, want %d (%s)", code, tc.wantCode, errCodeName[tc.wantCode])
 			}

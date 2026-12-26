@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	waClient "go.mau.fi/whatsmeow"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
 
@@ -37,10 +38,12 @@ const errMediaFmt = "mediaadapter: %s: %w"
 // method that may hit whatsmeow. FR-051 requires Download to be idempotent:
 // a cached payload returns Cached=true with BytesFetched=0.
 type MediaAdapter struct {
-	client  whatsmeowClient
-	history historyContainer
-	root    string
-	nowFn   func() time.Time
+	client           whatsmeowClient
+	history          historyContainer
+	root             string
+	nowFn            func() time.Time
+	retries          *mediaRetryState
+	decodeMediaRetry mediaRetryDecoder
 }
 
 // NewMediaAdapter returns a MediaAdapter rooted at root (created if absent).
@@ -57,10 +60,12 @@ func (a *Adapter) NewMediaAdapter(root string) (*MediaAdapter, error) {
 		nowFn = time.Now
 	}
 	return &MediaAdapter{
-		client:  a.client,
-		history: a.history,
-		root:    root,
-		nowFn:   nowFn,
+		client:           a.client,
+		history:          a.history,
+		root:             root,
+		nowFn:            nowFn,
+		retries:          &a.mediaRetries,
+		decodeMediaRetry: waClient.DecryptMediaRetryNotification,
 	}, nil
 }
 
@@ -106,22 +111,30 @@ func (m *MediaAdapter) Download(ctx context.Context, chat domain.JID, messageID 
 		return report, nil
 	}
 
-	payload, gotSHA, err := m.fetchVerifiedPayload(ctx, msg, sha, advertisedSize)
-	if err != nil {
-		return app.DownloadReport{}, err
-	}
+	key := mediaFlightKey{selected, messageID}
+	return m.retries.do(ctx, key, func(f *mediaDownloadFlight) (app.DownloadReport, error) {
+		// The prior flight may have written the file after our first cache check.
+		if report, cached := m.cachedDownloadReport(sha, advertisedMime, duration, selected, messageID); cached {
+			return report, nil
+		}
 
-	ref := domain.MediaRef{
-		SHA256: gotSHA,
-		Mime:   sniffMime(payload, advertisedMime),
-		Size:   int64(len(payload)),
-		Ext:    sniffExt(payload, advertisedMime),
-	}
-	obj, err := m.Write(ctx, ref, payload, advertisedMime, duration)
-	if err != nil {
-		return app.DownloadReport{}, err
-	}
-	return app.DownloadReport{Object: obj, Cached: false, BytesFetched: int64(len(payload)), Chat: selected, MessageID: messageID}, nil
+		payload, gotSHA, err := m.fetchVerifiedPayload(ctx, f, msg, sha, advertisedSize)
+		if err != nil {
+			return app.DownloadReport{}, err
+		}
+
+		ref := domain.MediaRef{
+			SHA256: gotSHA,
+			Mime:   sniffMime(payload, advertisedMime),
+			Size:   int64(len(payload)),
+			Ext:    sniffExt(payload, advertisedMime),
+		}
+		obj, err := m.Write(ctx, ref, payload, advertisedMime, duration)
+		if err != nil {
+			return app.DownloadReport{}, err
+		}
+		return app.DownloadReport{Object: obj, BytesFetched: int64(len(payload)), Chat: selected, MessageID: messageID}, nil
+	})
 }
 
 // loadAdvertisedProto reads the stored raw proto for one message and decodes
@@ -182,17 +195,28 @@ func (m *MediaAdapter) cachedDownloadReport(sha [32]byte, advertisedMime string,
 }
 
 // fetchVerifiedPayload downloads the payload through whatsmeow and enforces
-// the advertised and the actual byte ceiling plus the sender-advertised
-// sha256. Every rejection here is permanent — the caller must not retry.
-// It returns the digest it already computed so the caller writes the same
-// bytes it verified without hashing twice.
-func (m *MediaAdapter) fetchVerifiedPayload(ctx context.Context, msg *waE2E.Message, sha [32]byte, advertisedSize int64) ([]byte, [32]byte, error) {
+// the advertised and actual byte ceiling and the sender-advertised SHA-256.
+// An expired link can be refreshed once before the payload checks run.
+func (m *MediaAdapter) fetchVerifiedPayload(ctx context.Context, f *mediaDownloadFlight, msg *waE2E.Message, sha [32]byte, advertisedSize int64) ([]byte, [32]byte, error) {
 	if advertisedSize > 0 && advertisedSize > domain.MaxInboundMediaBytes {
 		return nil, [32]byte{}, fmt.Errorf("mediaadapter: advertised size %d exceeds %d: %w",
 			advertisedSize, domain.MaxInboundMediaBytes, domain.ErrMessageTooLarge)
 	}
 
 	payload, err := m.client.DownloadAny(ctx, msg)
+	if mediaLinkExpired(err) {
+		if err := m.refreshMedia(ctx, f, msg); err != nil {
+			return nil, [32]byte{}, err
+		}
+		// A message may have been revoked while the phone was uploading.
+		if _, _, err := m.loadAdvertisedProto(ctx, f.key.chat, f.key.id); err != nil {
+			return nil, [32]byte{}, err
+		}
+		payload, err = m.client.DownloadAny(ctx, msg)
+		if mediaLinkExpired(err) {
+			return nil, [32]byte{}, fmt.Errorf("%w: refreshed link expired; try again later", domain.ErrMediaRetryUnavailable)
+		}
+	}
 	if err != nil {
 		return nil, [32]byte{}, fmt.Errorf("mediaadapter: download: %w", err)
 	}

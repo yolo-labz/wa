@@ -556,6 +556,34 @@ func TestDraftApprove_Media(t *testing.T) {
 	}
 }
 
+// draft.approve refuses a media draft whose body is not its caption, so
+// draft.create must not file one: nobody could ever approve it.
+func TestDraftCreate_MediaBodyMustMatchCaption(t *testing.T) {
+	root := t.TempDir()
+	pic := filepath.Join(root, "pic.jpg")
+	if err := os.WriteFile(pic, []byte("jpg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := newApproveRig(t, func(c *app.DispatcherConfig) { c.RemotePathRoot = root })
+	for body, want := range map[string]error{"other": app.ErrInvalidParams, "look": nil, "": nil} {
+		raw, err := r.d.Handle(context.Background(), "draft.create",
+			json.RawMessage(`{"to":"`+testJIDStr+`","path":"`+pic+`","caption":"look","body":"`+body+`"}`))
+		if !errors.Is(err, want) {
+			t.Errorf("body %q: draft.create err %v, want %v", body, err, want)
+		}
+		if err != nil {
+			continue
+		}
+		var made struct{ Draft struct{ ID string } }
+		if err := json.Unmarshal(raw, &made); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.approve(made.Draft.ID); err != nil || got.Outcome != "accepted" {
+			t.Errorf("body %q: approve = %+v %v", body, got, err)
+		}
+	}
+}
+
 // A payload the send path cannot honour exactly is refused before the claim.
 func TestDraftApprove_UnsendablePayloadIsRefused(t *testing.T) {
 	for name, tt := range map[string]struct {

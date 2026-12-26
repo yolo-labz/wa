@@ -24,9 +24,7 @@ import (
 // daemon's socket frame cap (internal/adapters/primary/socket/framecap.go
 // maxFrameBytes, 1 MiB): every chunk the daemon emits is clamped well under
 // that, so a 1 MiB read buffer is always sufficient and never blocks on a
-// legitimate response. The shared call() path uses a default 64 KiB
-// bufio.Scanner that would choke on a base64-inflated media chunk, which is
-// exactly why the socket fetch streams over its own reader instead.
+// legitimate response.
 const mediaFetchSocketFrameBudget = 1 << 20 // 1 MiB
 
 // mediaFetchChunkBytes is the raw byte length the CLI requests per
@@ -428,9 +426,8 @@ type fetchMediaBytesResult struct {
 // reassembled here without ever buffering more than one chunk.
 //
 // A single connection is reused for the whole transfer: one system.hello
-// handshake, then N fetchBytes frames. This avoids re-dialling per chunk and
-// keeps the read side on a frame-cap-sized bufio.Reader (the shared call()
-// path's default 64 KiB scanner cannot hold a base64-inflated chunk).
+// handshake, then N fetchBytes frames, read through one frame-cap-sized
+// bufio.Reader. This avoids re-dialling per chunk.
 func fetchMediaSocket(socketPath, sha string) error {
 	conn, err := dial(socketPath)
 	if err != nil {

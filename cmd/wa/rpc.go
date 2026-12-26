@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"sync/atomic"
@@ -37,9 +38,9 @@ func sendHello(conn net.Conn) error {
 
 // sendHelloOn performs the FR-012 handshake over an existing connection using
 // the supplied persistent reader. Unlike sendHello (which calls the one-shot
-// call() with its own throwaway scanner), this keeps the entire connection
+// call() with its own throwaway reader), this keeps the entire connection
 // lifecycle — handshake plus every subsequent request — reading through the
-// same *bufio.Reader, so no response bytes can be stranded in a scanner that
+// same *bufio.Reader, so no response bytes can be stranded in a reader that
 // is discarded after the handshake. Used by the media.fetchBytes chunk loop.
 func sendHelloOn(conn net.Conn, br *bufio.Reader) error {
 	params, err := json.Marshal(struct {
@@ -97,60 +98,22 @@ func dial(socketPath string) (net.Conn, error) {
 	return conn, nil
 }
 
-// call sends a single JSON-RPC request and reads one response line.
+// call sends one JSON-RPC request on conn and reads the answer.
 func call(conn net.Conn, method string, params any) (json.RawMessage, *rpcError, error) {
-	// If params is raw []byte from json.Marshal, wrap as json.RawMessage
-	// so the outer json.Marshal embeds it verbatim instead of base64-encoding.
-	if b, ok := params.([]byte); ok {
-		params = json.RawMessage(b)
-	}
-	req := rpcRequest{
-		JSONRPC: "2.0",
-		ID:      nextID.Add(1),
-		Method:  method,
-		Params:  params,
-	}
-	data, err := json.Marshal(req)
-	if err != nil {
-		return nil, nil, fmt.Errorf("marshal request: %w", err)
-	}
-	data = append(data, '\n')
-
-	if _, err := conn.Write(data); err != nil {
-		return nil, nil, fmt.Errorf("write request: %w", err)
-	}
-
-	scanner := bufio.NewScanner(conn)
-	if !scanner.Scan() {
-		if err := scanner.Err(); err != nil {
-			return nil, nil, fmt.Errorf("read response: %w", err)
-		}
-		return nil, nil, errors.New("read response: connection closed")
-	}
-
-	var resp rpcResponse
-	if err := json.Unmarshal(scanner.Bytes(), &resp); err != nil {
-		return nil, nil, fmt.Errorf("unmarshal response: %w", err)
-	}
-
-	if resp.Error != nil {
-		return nil, resp.Error, nil
-	}
-	return resp.Result, nil, nil
+	return callOn(conn, bufio.NewReader(conn), method, params)
 }
 
 // callOn sends one JSON-RPC request on an already-dialled, already-handshaked
-// connection and reads exactly one '\n'-delimited response frame from br. It
-// exists for the media.fetchBytes chunk loop (cmd_media.go), which reuses a
-// single connection across many requests and must read frames larger than the
-// 64 KiB default bufio.Scanner token the one-shot call() uses — a base64-
-// inflated media chunk is ~683 KiB. br MUST be the only reader over conn so no
+// connection and reads exactly one '\n'-delimited response frame from br. The
+// frame can be large: a job result is up to 1 MiB, so a bufio.Scanner with its
+// 64 KiB default does not work here. br MUST be the only reader over conn so no
 // pipelined response bytes are lost between successive calls.
 //
 // Returns (result, rpcError, transportError): a non-nil rpcError is a
 // well-formed JSON-RPC error from the daemon; a non-nil transportError is a
 // connection/parse failure.
 func callOn(conn net.Conn, br *bufio.Reader, method string, params any) (json.RawMessage, *rpcError, error) {
+	// json.Marshal would base64-encode raw []byte params; embed them verbatim.
 	if b, ok := params.([]byte); ok {
 		params = json.RawMessage(b)
 	}
@@ -170,6 +133,9 @@ func callOn(conn net.Conn, br *bufio.Reader, method string, params any) (json.Ra
 	}
 
 	line, err := br.ReadBytes('\n')
+	if errors.Is(err, io.EOF) && len(line) == 0 {
+		return nil, nil, errors.New("read response: connection closed")
+	}
 	if err != nil && len(line) == 0 {
 		return nil, nil, fmt.Errorf("read response: %w", err)
 	}

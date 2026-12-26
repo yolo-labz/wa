@@ -198,32 +198,34 @@ func TestWaContactsLookup(t *testing.T) {
 	}
 }
 
-// TestWaDraftApproveRejectFlow runs approve then reject against the same
-// draft id via the CLI; verifies method names, default decider "cli", and
-// that the reason flag is threaded through.
+// TestWaDraftApproveRejectFlow verifies the method names, the by field,
+// the legacy channel alias, and the rejection reason.
 func TestWaDraftApproveRejectFlow(t *testing.T) {
 	fd := newFakeDaemon(t)
 	fd.on("draft.approve", func(params json.RawMessage) (any, *rpcError) {
 		var p struct {
-			ID      string `json:"id"`
-			Decider string `json:"decider"`
+			ID string `json:"id"`
+			By string `json:"by"`
 		}
 		_ = json.Unmarshal(params, &p)
 		if p.ID != "drf_01" {
 			return nil, &rpcError{Code: -32602, Message: "wrong id"}
 		}
-		if p.Decider != "cli" {
+		if p.By != "skill" {
 			return nil, &rpcError{Code: -32602, Message: "wrong decider"}
 		}
 		return map[string]any{"state": "approved", "id": p.ID}, nil
 	})
 	fd.on("draft.reject", func(params json.RawMessage) (any, *rpcError) {
 		var p struct {
-			ID      string `json:"id"`
-			Decider string `json:"decider"`
-			Reason  string `json:"reason"`
+			ID     string `json:"id"`
+			By     string `json:"by"`
+			Reason string `json:"reason"`
 		}
 		_ = json.Unmarshal(params, &p)
+		if p.By != "skill" {
+			return nil, &rpcError{Code: -32602, Message: "wrong decider"}
+		}
 		if p.Reason != "stale" {
 			return nil, &rpcError{Code: -32602, Message: "missing reason"}
 		}
@@ -235,6 +237,7 @@ func TestWaDraftApproveRejectFlow(t *testing.T) {
 		"--json",
 		"draft", "approve",
 		"--id", "drf_01",
+		"--decider", "channel",
 	)
 	if !strings.Contains(outA, `"state":"approved"`) {
 		t.Fatalf("approve stdout missing:\nstdout=%q\nstderr=%q", outA, errA)
@@ -245,6 +248,7 @@ func TestWaDraftApproveRejectFlow(t *testing.T) {
 		"--json",
 		"draft", "reject",
 		"--id", "drf_01",
+		"--decider", "skill",
 		"--reason", "stale",
 	)
 	if !strings.Contains(outR, `"state":"rejected"`) {

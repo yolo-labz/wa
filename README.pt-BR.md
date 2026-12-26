@@ -84,7 +84,7 @@ Por padrão o agente **não envia nada**: ele *propõe* mensagens para uma fila 
 
 ```bash
 wa draft list      # ver o que o agente quer enviar
-wa draft approve   # aprovar (ou `wa draft reject`)
+wa draft approve --id <id>   # aprovar e enviar (ou `wa draft reject`)
 ```
 
 Esse portão de rascunho é imposto no daemon — não existe flag do lado do agente que o desligue.

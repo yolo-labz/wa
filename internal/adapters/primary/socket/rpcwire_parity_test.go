@@ -37,6 +37,12 @@ func TestRPCWireMatchesSocketCodes(t *testing.T) {
 			wantMsg:  "IdempotencyCollision: send: domain: idempotency key collision",
 		},
 		{
+			name:     "ErrDraftState",
+			err:      fmt.Errorf("draft.approve: %w: cannot approve from approved", domain.ErrDraftState),
+			wantCode: CodeDraftState,
+			wantMsg:  "DraftState: draft.approve: domain: invalid draft state transition: cannot approve from approved",
+		},
+		{
 			name:     "ErrOutsideEditWindow",
 			err:      fmt.Errorf("edit: %w", domain.ErrOutsideEditWindow),
 			wantCode: CodePolicyRefused,

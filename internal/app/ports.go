@@ -18,6 +18,8 @@ import (
 //     wrapped without contacting any external system. (contract MS2, MS3)
 //   - Honour ctx cancellation and return ctx.Err() if it fires. (MS4)
 //   - Return a non-zero domain.MessageID on success. (MS1)
+//   - On error, return the message ID if known. Use SendNotTransmittedError
+//     only when no write of the message frame was attempted.
 //   - Be safe for concurrent use by multiple goroutines. (MS5)
 //   - For MediaMessage with a missing Path, return an error wrapping a
 //     filesystem "not found" indicator. (MS6)

@@ -51,14 +51,22 @@ var draftGetCmd = &cobra.Command{
 	},
 }
 
+// draftDeciderBy translates the original CLI spelling to the RPC enum.
+func draftDeciderBy() string {
+	if draftDecider == "channel" {
+		return "skill"
+	}
+	return draftDecider
+}
+
 var draftApproveCmd = &cobra.Command{
 	Use:   "approve",
-	Short: "Approve a pending draft (decider: cli | channel)",
+	Short: "Approve and send a pending draft",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if draftID == "" {
 			return exitf(64, "wa draft approve: --id is required")
 		}
-		params, _ := json.Marshal(map[string]any{"id": draftID, "decider": draftDecider})
+		params, _ := json.Marshal(map[string]any{"id": draftID, "by": draftDeciderBy()})
 		result, exitCode, err := callAndClose(flagSocket, "draft.approve", params)
 		if err != nil {
 			return exiterr(exitCode, err)
@@ -76,9 +84,9 @@ var draftRejectCmd = &cobra.Command{
 			return exitf(64, "wa draft reject: --id is required")
 		}
 		params, _ := json.Marshal(map[string]any{
-			"id":      draftID,
-			"decider": draftDecider,
-			"reason":  draftRejectWhy,
+			"id":     draftID,
+			"by":     draftDeciderBy(),
+			"reason": draftRejectWhy,
 		})
 		result, exitCode, err := callAndClose(flagSocket, "draft.reject", params)
 		if err != nil {
@@ -94,9 +102,9 @@ func init() {
 	draftListCmd.Flags().IntVar(&draftLimit, "limit", 50, "max results")
 	draftGetCmd.Flags().StringVar(&draftID, "id", "", "draft id")
 	draftApproveCmd.Flags().StringVar(&draftID, "id", "", "draft id")
-	draftApproveCmd.Flags().StringVar(&draftDecider, "decider", "cli", "cli | channel")
+	draftApproveCmd.Flags().StringVar(&draftDecider, "decider", "cli", "cli | skill (channel is an alias for skill)")
 	draftRejectCmd.Flags().StringVar(&draftID, "id", "", "draft id")
-	draftRejectCmd.Flags().StringVar(&draftDecider, "decider", "cli", "cli | channel")
+	draftRejectCmd.Flags().StringVar(&draftDecider, "decider", "cli", "cli | skill (channel is an alias for skill)")
 	draftRejectCmd.Flags().StringVar(&draftRejectWhy, "reason", "", "reject reason")
 
 	draftCmd.AddCommand(draftListCmd)

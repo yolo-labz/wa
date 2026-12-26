@@ -27,25 +27,22 @@ func sendWrap(err error) error { return fmt.Errorf("MessageSender.Send: %w", err
 // Send dispatches an outbound message through the whatsmeow client.
 func (a *Adapter) Send(ctx context.Context, msg domain.Message) (domain.MessageID, error) {
 	if msg == nil {
-		return "", sendWrap(errors.New("nil message"))
+		return "", sendWrap(&domain.SendNotTransmittedError{Cause: errors.New("nil message")})
 	}
 	if err := msg.Validate(); err != nil {
-		return "", sendWrap(err)
+		return "", sendWrap(&domain.SendNotTransmittedError{Cause: err})
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if a.closed.Load() {
-		return "", sendWrap(domain.ErrDisconnected)
-	}
-	if !a.client.IsConnected() {
-		return "", sendWrap(domain.ErrDisconnected)
+	if a.closed.Load() || !a.client.IsConnected() {
+		return "", sendWrap(&domain.SendNotTransmittedError{Cause: domain.ErrDisconnected})
 	}
 
 	to := toWhatsmeow(msg.To())
 	waMsg, err := a.buildOutboundMessage(ctx, msg)
 	if err != nil {
-		return "", sendWrap(err)
+		return "", sendWrap(&domain.SendNotTransmittedError{Cause: err})
 	}
 
 	// The caller's ctx is honoured up to here; once the frame may be
@@ -53,8 +50,8 @@ func (a *Adapter) Send(ctx context.Context, msg domain.Message) (domain.MessageI
 	// an unknown outcome.
 	resp, err := sendOnWire(ctx, "send", a.client, to, waMsg)
 	if err != nil {
-		a.recordAuditDetail(domain.AuditSend, msg.To(), sendDecision(err), err.Error())
-		return "", sendWrap(err)
+		a.recordAuditDetail(domain.AuditSend, msg.To(), sendDecision(err), "")
+		return domain.MessageID(resp.ID), sendWrap(err)
 	}
 
 	a.recordAuditDetail(domain.AuditSend, msg.To(), "ok", resp.ID)

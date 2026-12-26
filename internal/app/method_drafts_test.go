@@ -110,23 +110,6 @@ func TestDraftListPendingDefault(t *testing.T) {
 	}
 }
 
-func TestDraftApproveOK(t *testing.T) {
-	store := newMemDraftStore()
-	jid, _ := domain.Parse("5511999999999@s.whatsapp.net")
-	d1, _ := domain.NewDraft("d1", "default", domain.DraftKindSend, `{"body":"hi"}`, jid, 1700000000)
-	_ = store.Put(context.Background(), d1)
-
-	disp := dispatchWithDrafts(store, "default")
-	_, err := disp.handleDraftApprove(context.Background(), json.RawMessage(`{"id":"d1"}`))
-	if err != nil {
-		t.Fatalf("approve: %v", err)
-	}
-	got, _ := store.Get(context.Background(), "default", "d1")
-	if got.State != domain.DraftApproved {
-		t.Fatalf("state: %s", got.State)
-	}
-}
-
 func TestDraftRejectRecordsReason(t *testing.T) {
 	store := newMemDraftStore()
 	jid, _ := domain.Parse("5511999999999@s.whatsapp.net")

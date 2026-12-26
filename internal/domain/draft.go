@@ -123,6 +123,37 @@ var ErrDraftState = errors.New("domain: invalid draft state transition")
 // (empty id, malformed timestamps, unknown kind, missing decider).
 var ErrDraftInvariant = errors.New("domain: draft invariant violation")
 
+// DraftOutcome is what is known about the send an approval released. Empty
+// means no send was ever attempted: an undecided, rejected or expired draft,
+// or one approved by a daemon that predates approve-sends. Such a row is
+// never sent later.
+type DraftOutcome string
+
+// Canonical DraftOutcome values.
+const (
+	// DraftOutcomeUncertain: the message may have gone out. Approve writes it
+	// together with the claim, so a crash before the real outcome is stored
+	// already reads as uncertain and nothing has to repair the row.
+	DraftOutcomeUncertain DraftOutcome = "uncertain"
+	// DraftOutcomeAccepted: the transport accepted the message. That is not a
+	// delivery or read receipt.
+	DraftOutcomeAccepted DraftOutcome = "accepted"
+	// DraftOutcomeFailed: the sender did not write the message frame.
+	DraftOutcomeFailed DraftOutcome = "failed"
+)
+
+// DraftUnsettledDetail is the OutcomeDetail of a claimed draft whose send has
+// not recorded a result.
+const DraftUnsettledDetail = "no result recorded: the send is still running or was interrupted; check the chat, do not resend"
+
+// DraftResult is what the send an approval released came to.
+type DraftResult struct {
+	Outcome    DraftOutcome
+	MessageID  MessageID // set when accepted; on uncertain, when the transport knew it
+	AcceptedAt int64     // unix seconds; accepted only
+	Detail     string    // why, for uncertain and failed
+}
+
 // Draft is the aggregate covering every operation the daemon surfaces to a
 // human reviewer before the adapter side-effect fires. Exactly one
 // PayloadJSON carries the RPC params minus the idempotencyKey per FR-040.
@@ -138,6 +169,7 @@ type Draft struct {
 	DecidedAt   int64
 	DecidedBy   DraftDecider
 	Reason      string
+	Result      DraftResult // zero until approved
 }
 
 // Validate enforces the structural invariants of a newly-constructed or
@@ -223,8 +255,10 @@ func NewDraft(id, profile string, kind DraftKind, payloadJSON string, target JID
 	return d, nil
 }
 
-// Approve transitions pending_review → approved. Second approve (or any
-// transition from a terminal state) returns ErrDraftState.
+// Approve transitions pending_review → approved and claims the draft's one
+// send: the result is uncertain until the caller stores the real one. A
+// second approve, any transition from a terminal state, and a draft past
+// ExpiresAt that the sweeper has not reached yet all return ErrDraftState.
 func (d Draft) Approve(at int64, by DraftDecider) (Draft, error) {
 	if d.State != DraftPendingReview {
 		return d, fmt.Errorf("%w: cannot approve from %s", ErrDraftState, d.State)
@@ -235,9 +269,13 @@ func (d Draft) Approve(at int64, by DraftDecider) (Draft, error) {
 	if at < d.CreatedAt {
 		return d, fmt.Errorf("%w: decided_at %d before created_at %d", ErrDraftInvariant, at, d.CreatedAt)
 	}
+	if at >= d.ExpiresAt {
+		return d, fmt.Errorf("%w: cannot approve, expired at %d", ErrDraftState, d.ExpiresAt)
+	}
 	d.State = DraftApproved
 	d.DecidedAt = at
 	d.DecidedBy = by
+	d.Result = DraftResult{Outcome: DraftOutcomeUncertain, Detail: DraftUnsettledDetail}
 	return d, nil
 }
 

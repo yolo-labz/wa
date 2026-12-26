@@ -58,9 +58,14 @@ type mediaRetryState struct {
 // do shares the whole cold download, not just the phone response. Otherwise
 // a second stale CDN response can race the first refresh and start another
 // receipt. Followers can stop waiting without cancelling the active caller.
+// If that caller's context ends, a live follower can claim the next flight.
 func (s *mediaRetryState) do(ctx context.Context, key mediaFlightKey, fn func(*mediaDownloadFlight) (app.DownloadReport, error)) (app.DownloadReport, error) {
-	s.mu.Lock()
-	if f := s.flights[key]; f != nil {
+	for {
+		s.mu.Lock()
+		f := s.flights[key]
+		if f == nil {
+			break // Keep the lock through registration.
+		}
 		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -69,8 +74,15 @@ func (s *mediaRetryState) do(ctx context.Context, key mediaFlightKey, fn func(*m
 			if err := ctx.Err(); err != nil {
 				return app.DownloadReport{}, err
 			}
-			return f.out, f.err
+			if !errors.Is(f.err, context.Canceled) && !errors.Is(f.err, context.DeadlineExceeded) {
+				return f.out, f.err
+			}
+			// Reacquire the lock so exactly one live caller takes over.
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return app.DownloadReport{}, err
 	}
 	f := &mediaDownloadFlight{key: key, done: make(chan struct{}), err: errors.New("mediaadapter: download interrupted")}
 	if s.flights == nil {

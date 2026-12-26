@@ -217,6 +217,64 @@ func TestDownloadMediaRetrySharesFlight(t *testing.T) {
 	})
 }
 
+func TestDownloadMediaRetryWaiterTakesOver(t *testing.T) {
+	for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(want.Error(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, fc, chat := mediaRetryFixture(t, waClient.ErrMediaDownloadFailedWith403)
+				m.decodeMediaRetry = fakeRefreshedPath(refreshedMediaPath)
+				sent := make(chan struct{})
+				calls := 0
+				fc.SendMediaRetryFn = func(_ context.Context, info *waTypes.MessageInfo, _ []byte) error {
+					calls++
+					if calls == 1 {
+						close(sent)
+					} else {
+						fc.dispatch(retryEvent(info))
+					}
+					return nil
+				}
+
+				var first context.Context
+				var cancel context.CancelFunc
+				if want == context.Canceled {
+					first, cancel = context.WithCancel(t.Context())
+				} else {
+					first, cancel = context.WithTimeout(t.Context(), time.Second)
+				}
+				defer cancel()
+				leader := make(chan error, 1)
+				go func() {
+					_, err := m.Download(first, chat, "M1", false)
+					leader <- err
+				}()
+				<-sent
+				waiter := make(chan error, 1)
+				go func() {
+					got, err := m.Download(t.Context(), chat, "M1", false)
+					if err == nil && got.BytesFetched != int64(len(png)) {
+						err = fmt.Errorf("unexpected download report: %+v", got)
+					}
+					waiter <- err
+				}()
+				synctest.Wait() // The waiter is already sharing the first flight.
+				if want == context.Canceled {
+					cancel()
+				}
+				if err := <-leader; !errors.Is(err, want) {
+					t.Fatalf("leader got %v, want %v", err, want)
+				}
+				if err := <-waiter; err != nil {
+					t.Fatalf("live waiter did not take over: %v", err)
+				}
+				if calls != 2 {
+					t.Fatalf("got %d receipts, want one per active caller", calls)
+				}
+			})
+		})
+	}
+}
+
 func TestDownloadMediaRetryCancelledCaller(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, fc, chat := mediaRetryFixture(t, waClient.ErrMediaDownloadFailedWith403)

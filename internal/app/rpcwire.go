@@ -67,6 +67,19 @@ func RPCWire(err error) (code int32, msg string, reason domain.ErrorReason) {
 		return 0, "", ""
 	}
 
+	// A classified send outcome takes precedence over any wrapped
+	// transport cause. Its text must never cross the wire.
+	if errors.Is(err, domain.ErrSendUncertain) {
+		return wireSendUncertain, sendUncertainMessage(err), domain.ReasonSendUncertain
+	}
+	var draftFailed *draftSendFailedError
+	if errors.As(err, &draftFailed) {
+		return wireInternalError, draftFailed.Error(), domain.ReasonInternal
+	}
+	return rpcWireUnclassified(err)
+}
+
+func rpcWireUnclassified(err error) (code int32, msg string, reason domain.ErrorReason) {
 	switch {
 	case errors.Is(err, domain.ErrMessageTooLarge):
 		return wireMediaTooLarge, detail("MediaTooLarge", err), domain.ReasonMediaTooLarge
@@ -191,9 +204,6 @@ var execWire = []struct {
 // execOrInternal is an executor refusal's row, else the opaque internal
 // row every untyped error gets.
 func execOrInternal(err error) (code int32, msg string, reason domain.ErrorReason) {
-	if errors.Is(err, domain.ErrSendUncertain) { // never reached by a coded error: SendUncertainError has no RPCCode
-		return wireSendUncertain, sendUncertainMessage(err), domain.ReasonSendUncertain
-	}
 	for _, w := range execWire {
 		if errors.Is(err, w.err) {
 			return w.code, cmp.Or(w.msg, detail(w.name, err)), w.reason

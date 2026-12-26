@@ -1,13 +1,18 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yolo-labz/wa/v2/internal/adapters/secondary/memory"
@@ -79,6 +84,7 @@ func newApproveRigOn(t *testing.T, store app.DraftStore, tweak func(*app.Dispatc
 
 type approvedDraft struct {
 	State, Outcome, MessageID, OutcomeDetail string
+	DecidedBy                                string
 	AcceptedAt                               int64
 }
 
@@ -303,8 +309,15 @@ func TestDraftApprove_UndecidableNeverSends(t *testing.T) {
 			r := newApproveRig(t, nil)
 			setup(t, r)
 			before := r.stored(t, "d")
-			if _, err := r.approve("d"); !errors.Is(err, domain.ErrDraftState) {
+			_, err := r.approve("d")
+			if !errors.Is(err, domain.ErrDraftState) {
 				t.Errorf("err = %v, want ErrDraftState", err)
+			}
+			if before.State == domain.DraftApproved {
+				_, msg, _ := app.RPCWire(err)
+				if !strings.Contains(msg, "no send was attempted") {
+					t.Errorf("legacy refusal = %q", msg)
+				}
 			}
 			if n := len(r.sender.sent()); n != 0 {
 				t.Errorf("sent %d messages", n)
@@ -319,19 +332,27 @@ func TestDraftApprove_UndecidableNeverSends(t *testing.T) {
 // A send error comes back typed, the outcome is stored even when the
 // caller's context is gone, and a repeat never reaches the transport.
 func TestDraftApprove_SendErrorsAreSettledNeverRetried(t *testing.T) {
+	const private = "test-private-transport-marker"
+	// A wire-mapped sentinel in the cause must not override the outcome or
+	// surface the raw error through the wire formatter.
+	raw := fmt.Errorf("%w: %s", domain.ErrUpstreamError, private)
 	for name, tt := range map[string]struct {
-		sendErr error
-		cancel  bool
-		outcome domain.DraftOutcome
-		id      domain.MessageID
+		sendErr          error
+		cancel           bool
+		outcome          domain.DraftOutcome
+		senderID, wantID domain.MessageID
 	}{
-		"ack never came":         {domain.NewSendUncertain("WAID-U", errors.New("ack timeout")), false, domain.DraftOutcomeUncertain, "WAID-U"},
-		"caller gone mid-send":   {context.Canceled, true, domain.DraftOutcomeUncertain, ""},
-		"deadline mid-send":      {context.DeadlineExceeded, false, domain.DraftOutcomeUncertain, ""},
-		"definite, before write": {domain.ErrDisconnected, false, domain.DraftOutcomeFailed, ""},
+		"wrapped uncertain":       {fmt.Errorf("%s: %w", private, domain.NewSendUncertain("WAID-U", raw)), false, domain.DraftOutcomeUncertain, "", "WAID-U"},
+		"caller gone mid-send":    {context.Canceled, true, domain.DraftOutcomeUncertain, "", ""},
+		"deadline mid-send":       {context.DeadlineExceeded, false, domain.DraftOutcomeUncertain, "", ""},
+		"unknown transport error": {raw, false, domain.DraftOutcomeUncertain, "WAID-K", "WAID-K"},
+		"definite, before write":  {&domain.SendNotTransmittedError{Cause: raw}, false, domain.DraftOutcomeFailed, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := newApproveRig(t, nil)
+			var log bytes.Buffer
+			r := newApproveRig(t, func(c *app.DispatcherConfig) {
+				c.Logger = slog.New(slog.NewTextHandler(&log, nil))
+			})
 			r.putText(t, "e")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -339,15 +360,31 @@ func TestDraftApprove_SendErrorsAreSettledNeverRetried(t *testing.T) {
 				if tt.cancel {
 					cancel()
 				}
-				return "", tt.sendErr
+				return tt.senderID, tt.sendErr
 			}
-			if _, err := r.call(ctx, "draft.approve", `{"id":"e"}`); !errors.Is(err, tt.sendErr) {
-				t.Errorf("err = %v, want %v", err, tt.sendErr)
+			_, err := r.call(ctx, "draft.approve", `{"id":"e"}`)
+			if !errors.Is(err, tt.sendErr) {
+				t.Errorf("err = %v, want original cause", err)
+			}
+			code, msg, reason := app.RPCWire(err)
+			if tt.outcome == domain.DraftOutcomeUncertain {
+				assertDraftUncertainWire(t, err, tt.wantID)
+			} else if code != -32603 || reason != domain.ReasonInternal || strings.Contains(msg, "do not resend") {
+				t.Errorf("pre-wire code=%d reason=%s message=%q", code, reason, msg)
 			}
 			got := r.stored(t, "e")
-			if got.State != domain.DraftApproved || got.Result.Outcome != tt.outcome || got.Result.MessageID != tt.id ||
+			if got.State != domain.DraftApproved || got.Result.Outcome != tt.outcome || got.Result.MessageID != tt.wantID ||
 				got.Result.Detail == "" || got.Result.Detail == domain.DraftUnsettledDetail || got.Result.AcceptedAt != 0 {
-				t.Errorf("stored %s %+v, want approved/%s id %q with the cause", got.State, got.Result, tt.outcome, tt.id)
+				t.Errorf("stored %s %+v, want approved/%s id %q with a safe detail", got.State, got.Result, tt.outcome, tt.wantID)
+			}
+			if strings.Contains(msg, private) || strings.Contains(got.Result.Detail, private) || strings.Contains(err.Error(), private) {
+				t.Errorf("transport error leaked: error=%v wire=%q stored=%q", err, msg, got.Result.Detail)
+			}
+			for method, params := range map[string]string{"draft.get": `{"id":"e"}`, "draft.list": `{"state":"approved"}`} {
+				wire, err := r.d.Handle(t.Context(), method, json.RawMessage(params))
+				if err != nil || strings.Contains(string(wire), private) || !strings.Contains(string(wire), got.Result.Detail) {
+					t.Errorf("%s: response=%s error=%v", method, wire, err)
+				}
 			}
 			if _, err := r.approve("e"); !errors.Is(err, domain.ErrDraftState) {
 				t.Errorf("repeat: %v, want ErrDraftState", err)
@@ -355,7 +392,79 @@ func TestDraftApprove_SendErrorsAreSettledNeverRetried(t *testing.T) {
 			if n := len(r.sender.sent()); n != 1 {
 				t.Errorf("%d transport calls, want 1", n)
 			}
+			trace := log.String()
+			if strings.Count(trace, "draft.approve: transport error") != 1 ||
+				!strings.Contains(trace, "outcome="+string(tt.outcome)) {
+				t.Errorf("expected one transport log with outcome: %s", trace)
+			}
+			if strings.Contains(tt.sendErr.Error(), private) && strings.Count(trace, private) != 1 {
+				t.Errorf("expected private cause once in daemon log: %s", trace)
+			}
+			for _, row := range r.adapter.AuditEntries() {
+				if strings.Contains(row.Detail, private) {
+					t.Errorf("private cause leaked into audit: %+v", row)
+				}
+			}
 		})
+	}
+}
+
+func assertDraftUncertainWire(t *testing.T, err error, id domain.MessageID) {
+	t.Helper()
+	code, msg, reason := app.RPCWire(err)
+	data := app.WireData(err, reason)
+	var uncertain *domain.SendUncertainError
+	if !errors.As(err, &uncertain) || code != -32023 || reason != domain.ReasonSendUncertain ||
+		!strings.Contains(msg, "do not resend") || data.MessageID != string(id) {
+		t.Errorf("expected typed uncertainty with id %q: code=%d reason=%s data=%+v message=%q", id, code, reason, data, msg)
+	}
+}
+
+func TestDraftApprove_CancelledJobRetainsUncertainty(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newApproveRigOn(t, memory.NewDraftStore(), nil)
+		r.putText(t, "job")
+		r.sender.send = func(ctx context.Context) (domain.MessageID, error) {
+			<-ctx.Done()
+			return "WAID-J", ctx.Err()
+		}
+		e := app.NewExecutor(app.DefaultExecLimits, app.ExecAuth{})
+		defer e.Close()
+		raw, err := e.Run(t.Context(), "operator", "draft.approve", false, func(ctx context.Context) (json.RawMessage, error) {
+			return r.d.Handle(ctx, "draft.approve", json.RawMessage(`{"id":"job"}`))
+		})
+		var job struct {
+			ID       string `json:"job_id"`
+			TimedOut bool   `json:"timed_out"`
+		}
+		if err != nil || json.Unmarshal(raw, &job) != nil || job.ID == "" || !job.TimedOut {
+			t.Fatalf("approve did not return a job: %s, %v", raw, err)
+		}
+		owner := app.Principal{ID: "operator"}
+		if _, err := e.Cancel(t.Context(), owner, job.ID); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		v, err := e.Get(t.Context(), owner, job.ID)
+		if err != nil || v.State != app.StateFailed || !errors.Is(v.Err, context.Canceled) {
+			t.Fatalf("job lost its send outcome: %+v, %v", v, err)
+		}
+		assertDraftUncertainWire(t, v.Err, "WAID-J")
+		got := r.stored(t, "job")
+		if got.Result.Outcome != domain.DraftOutcomeUncertain || got.Result.MessageID != "WAID-J" || len(r.sender.sent()) != 1 {
+			t.Errorf("stored %+v; sent %d times", got.Result, len(r.sender.sent()))
+		}
+	})
+}
+
+func TestDraftDecision_UsesSpecifiedDecider(t *testing.T) {
+	r := newApproveRig(t, nil)
+	for _, method := range []string{"draft.approve", "draft.reject"} {
+		r.putText(t, method)
+		got, err := r.call(t.Context(), method, fmt.Sprintf(`{"id":%q,"by":"skill"}`, method))
+		if err != nil || got.DecidedBy != "skill" || r.stored(t, method).DecidedBy != domain.DraftDeciderSkill {
+			t.Errorf("%s: decidedBy=%q, error=%v", method, got.DecidedBy, err)
+		}
 	}
 }
 
@@ -453,17 +562,23 @@ func TestDraftApprove_UnsendablePayloadIsRefused(t *testing.T) {
 		kind    domain.DraftKind
 		payload string
 	}{
-		"another recipient": {domain.DraftKindSend, `{"to":"5521888888888@s.whatsapp.net","body":"x"}`},
-		"no recipient":      {domain.DraftKindSend, `{"body":"x"}`},
-		"unknown field":     {domain.DraftKindSend, `{"to":"` + testJIDStr + `","body":"x","followCanonical":true}`},
-		"empty body":        {domain.DraftKindSend, `{"to":"` + testJIDStr + `"}`},
-		"no media path":     {domain.DraftKindSendMedia, `{"to":"` + testJIDStr + `","caption":"x"}`},
-		"other kind":        {domain.DraftKindReact, `{"to":"` + testJIDStr + `","body":"x"}`},
+		"another recipient":              {domain.DraftKindSend, `{"to":"5521888888888@s.whatsapp.net","body":"x"}`},
+		"no recipient":                   {domain.DraftKindSend, `{"body":"x"}`},
+		"unknown field":                  {domain.DraftKindSend, `{"to":"` + testJIDStr + `","body":"x","followCanonical":true}`},
+		"empty body":                     {domain.DraftKindSend, `{"to":"` + testJIDStr + `"}`},
+		"text with attachment":           {domain.DraftKindSend, `{"to":"` + testJIDStr + `","body":"x","path":"/data/x.jpg"}`},
+		"text with MIME":                 {domain.DraftKindSend, `{"to":"` + testJIDStr + `","body":"x","mime":"image/jpeg"}`},
+		"text with caption":              {domain.DraftKindSend, `{"to":"` + testJIDStr + `","body":"x","caption":"y"}`},
+		"media with conflicting caption": {domain.DraftKindSendMedia, `{"to":"` + testJIDStr + `","path":"/data/x.jpg","body":"x","caption":"y"}`},
+		"media with empty caption":       {domain.DraftKindSendMedia, `{"to":"` + testJIDStr + `","path":"/data/x.jpg","body":"x","caption":""}`},
+		"no media path":                  {domain.DraftKindSendMedia, `{"to":"` + testJIDStr + `","caption":"x"}`},
+		"other kind":                     {domain.DraftKindReact, `{"to":"` + testJIDStr + `","body":"x"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newApproveRig(t, nil)
 			r.put(t, "u", tt.kind, tt.payload, time.Now())
-			if _, err := r.approve("u"); !errors.Is(err, app.ErrInvalidParams) {
+			ctx := app.WithLocalCaller(t.Context())
+			if _, err := r.call(ctx, "draft.approve", `{"id":"u"}`); !errors.Is(err, app.ErrInvalidParams) {
 				t.Errorf("err = %v, want ErrInvalidParams", err)
 			}
 			if n := len(r.sender.sent()); n != 0 {

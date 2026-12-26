@@ -162,6 +162,9 @@ func (d *Dispatcher) transmit(ctx context.Context, method string, jid domain.JID
 	}
 	id, err := d.sender.Send(ctx, msg)
 	if err != nil {
+		if claim != nil {
+			err = d.draftTransportError(ctx, id, err)
+		}
 		d.recordAudit(ctx, jid, "error", auditErrDetail(err))
 		return sendResult{}, fmt.Errorf("%s: %w", method, err)
 	}

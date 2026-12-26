@@ -28,8 +28,8 @@ type draftView struct {
 	// Outcome is what is known about the send an approval released:
 	// "accepted" (WhatsApp's server took the message; NOT a delivery or read
 	// receipt), "uncertain" (it may have gone out: check the chat, never
-	// resend) or "failed" (it never reached WhatsApp, or the server refused
-	// it). Absent on an approved draft means no send was attempted: a daemon
+	// resend) or "failed" (the message frame was not written).
+	// Absent on an approved draft means no send was attempted: a daemon
 	// from before approve-sends approved it, and it is never sent later.
 	Outcome       string `json:"outcome,omitempty"`
 	MessageID     string `json:"messageId,omitempty"`
@@ -53,7 +53,7 @@ func viewDraft(d domain.Draft) draftView {
 		Outcome:       string(d.Result.Outcome),
 		MessageID:     string(d.Result.MessageID),
 		AcceptedAt:    d.Result.AcceptedAt,
-		OutcomeDetail: d.Result.Detail,
+		OutcomeDetail: draftOutcomeDetail(d.Result),
 	}
 }
 
@@ -137,7 +137,7 @@ type draftDecisionParams struct {
 // compare-and-set), then the transport, then the outcome. A refusal therefore
 // leaves the draft pending_review, a lost race sends nothing, and a crash
 // after the claim leaves the row approved/uncertain, which nothing re-sends.
-// A send error is returned as "send" returns it; draft.get has the outcome.
+// A send error after the claim carries the same outcome as draft.get.
 func (d *Dispatcher) handleDraftApprove(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
 	if d.drafts == nil {
 		return nil, ErrMethodNotFound
@@ -159,6 +159,9 @@ func (d *Dispatcher) handleDraftApprove(ctx context.Context, raw json.RawMessage
 	}
 	// A decided or expired draft is refused here, before it costs a
 	// rate-limit token. The claim below checks again and is what counts.
+	if draft.State == domain.DraftApproved && draft.Result.Outcome == "" {
+		return nil, fmt.Errorf("%w: already approved; no send was attempted", domain.ErrDraftState)
+	}
 	if _, err := draft.Approve(time.Now().Unix(), by); err != nil {
 		return nil, fmt.Errorf("draft.approve: %w", err)
 	}
@@ -198,12 +201,67 @@ func (d *Dispatcher) sendDraft(ctx context.Context, draft domain.Draft, claim cl
 	}
 	switch draft.Kind {
 	case domain.DraftKindSend:
+		if p.Path != "" || p.Mime != "" || p.Caption != "" {
+			return sendResult{}, InvalidParams("the text draft includes media fields")
+		}
 		return d.sendText(ctx, sendParams{To: p.To, Body: p.Body}, claim)
 	case domain.DraftKindSendMedia:
+		if p.Body != "" && p.Body != p.Caption {
+			return sendResult{}, InvalidParams("the media draft body does not match its caption")
+		}
 		return d.sendMediaMessage(ctx, sendMediaParams{To: p.To, Path: p.Path, Mime: p.Mime, Caption: p.Caption}, claim)
 	default:
 		return sendResult{}, InvalidParams("a " + draft.Kind.String() + " draft cannot be approved: only send and send_media can")
 	}
+}
+
+const (
+	draftFailedDetail    = "the message frame was not written"
+	draftUncertainDetail = "the send could not be confirmed; check the chat, do not resend"
+)
+
+func draftOutcomeDetail(r domain.DraftResult) string {
+	switch r.Outcome {
+	case domain.DraftOutcomeUncertain:
+		if r.Detail == domain.DraftUnsettledDetail {
+			return domain.DraftUnsettledDetail
+		}
+		return draftUncertainDetail
+	case domain.DraftOutcomeFailed:
+		return draftFailedDetail
+	default:
+		return ""
+	}
+}
+
+type draftSendFailedError struct{ cause error }
+
+func (e *draftSendFailedError) Error() string { return draftFailedDetail }
+
+func (e *draftSendFailedError) Unwrap() error { return e.cause }
+
+// draftTransportError runs only after a successful claim. An error that
+// cannot prove no frame was written must never invite a retry.
+func (d *Dispatcher) draftTransportError(ctx context.Context, id domain.MessageID, err error) error {
+	outcome := domain.DraftOutcomeUncertain
+	cause := err
+	var uncertain *domain.SendUncertainError
+	if errors.As(err, &uncertain) {
+		if uncertain.MessageID != "" {
+			id = uncertain.MessageID
+		}
+		if uncertain.Cause != nil {
+			cause = uncertain.Cause
+		}
+	}
+	publicErr := domain.NewSendUncertain(id, err)
+	var preWire *domain.SendNotTransmittedError
+	if !mayHaveSent(err) && errors.As(err, &preWire) {
+		outcome = domain.DraftOutcomeFailed
+		publicErr = &draftSendFailedError{cause: err}
+	}
+	d.log.ErrorContext(ctx, "draft.approve: transport error", "outcome", string(outcome), "err", cause)
+	return publicErr
 }
 
 // settleDraft records the outcome of a claimed send. The write outlives the
@@ -212,13 +270,13 @@ func (d *Dispatcher) sendDraft(ctx context.Context, draft domain.Draft, claim cl
 func (d *Dispatcher) settleDraft(ctx context.Context, draft domain.Draft, res sendResult, cause error) domain.Draft {
 	r := domain.DraftResult{Outcome: domain.DraftOutcomeAccepted, MessageID: domain.MessageID(res.MessageID), AcceptedAt: res.Timestamp}
 	if cause != nil {
-		r = domain.DraftResult{Outcome: domain.DraftOutcomeFailed, Detail: cause.Error()}
-		if mayHaveSent(cause) {
+		r = domain.DraftResult{Outcome: domain.DraftOutcomeFailed}
+		var uncertain *domain.SendUncertainError
+		if errors.As(cause, &uncertain) {
 			r.Outcome = domain.DraftOutcomeUncertain
+			r.MessageID = uncertain.MessageID
 		}
-		if u := new(domain.SendUncertainError); errors.As(cause, &u) {
-			r.MessageID = u.MessageID
-		}
+		r.Detail = draftOutcomeDetail(r)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()

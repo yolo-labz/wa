@@ -62,8 +62,9 @@ func TestSend_DisconnectedReturnsErrDisconnected(t *testing.T) {
 
 	to := domain.MustJID("15551234567@s.whatsapp.net")
 	_, err := a.Send(context.Background(), domain.TextMessage{Recipient: to, Body: "hi"})
-	if !errors.Is(err, domain.ErrDisconnected) {
-		t.Errorf("want ErrDisconnected; got %v", err)
+	var beforeWire *domain.SendNotTransmittedError
+	if !errors.Is(err, domain.ErrDisconnected) || !errors.As(err, &beforeWire) || len(fc.SentMessages) != 0 {
+		t.Errorf("want a proven pre-wire ErrDisconnected; got %v, calls=%d", err, len(fc.SentMessages))
 	}
 }
 

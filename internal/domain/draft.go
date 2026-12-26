@@ -138,8 +138,7 @@ const (
 	// DraftOutcomeAccepted: the transport accepted the message. That is not a
 	// delivery or read receipt.
 	DraftOutcomeAccepted DraftOutcome = "accepted"
-	// DraftOutcomeFailed: a definite failure. Nothing reached WhatsApp, or its
-	// server answered with a refusal.
+	// DraftOutcomeFailed: the sender did not write the message frame.
 	DraftOutcomeFailed DraftOutcome = "failed"
 )
 

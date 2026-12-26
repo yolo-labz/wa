@@ -160,6 +160,14 @@ var (
 	ErrSessionWiped = errors.New("domain: session store was wiped in this process")
 )
 
+// SendNotTransmittedError attests that the sender did not attempt to write
+// the message frame. Only a sender that knows this may return it.
+type SendNotTransmittedError struct{ Cause error }
+
+func (e *SendNotTransmittedError) Error() string { return e.Cause.Error() }
+
+func (e *SendNotTransmittedError) Unwrap() error { return e.Cause }
+
 // SendUncertainError is ErrSendUncertain with the id of the message that may
 // have been delivered, so the caller can look for it instead of resending.
 type SendUncertainError struct {
@@ -167,14 +175,13 @@ type SendUncertainError struct {
 	Cause     error
 }
 
-// NewSendUncertain wraps cause (the ack timeout or context end) as an
-// uncertain outcome for message id.
+// NewSendUncertain wraps a cause as an uncertain outcome for message id.
 func NewSendUncertain(id MessageID, cause error) error {
 	return &SendUncertainError{MessageID: id, Cause: cause}
 }
 
 func (e *SendUncertainError) Error() string {
-	return fmt.Sprintf("%s: message %s: %v", ErrSendUncertain, e.MessageID, e.Cause)
+	return fmt.Sprintf("%s: message %s", ErrSendUncertain, e.MessageID)
 }
 
 // Is makes errors.Is(err, ErrSendUncertain) true.

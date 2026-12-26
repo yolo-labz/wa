@@ -22,8 +22,10 @@ import (
 	"github.com/yolo-labz/wa/v2/internal/domain"
 )
 
-const expiredMediaPath = "/old?media=fixture"
-const refreshedMediaPath = "/new?media=fixture"
+const (
+	expiredMediaPath   = "/old?media=fixture"
+	refreshedMediaPath = "/new?media=fixture"
+)
 
 func retryImageProto(t *testing.T) []byte {
 	t.Helper()
@@ -237,7 +239,7 @@ func TestDownloadMediaRetryWaiterTakesOver(t *testing.T) {
 
 				var first context.Context
 				var cancel context.CancelFunc
-				if want == context.Canceled {
+				if errors.Is(want, context.Canceled) {
 					first, cancel = context.WithCancel(t.Context())
 				} else {
 					first, cancel = context.WithTimeout(t.Context(), time.Second)
@@ -258,7 +260,7 @@ func TestDownloadMediaRetryWaiterTakesOver(t *testing.T) {
 					waiter <- err
 				}()
 				synctest.Wait() // The waiter is already sharing the first flight.
-				if want == context.Canceled {
+				if errors.Is(want, context.Canceled) {
 					cancel()
 				}
 				if err := <-leader; !errors.Is(err, want) {

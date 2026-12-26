@@ -241,12 +241,17 @@ func (a *Adapter) runPeerRecovery(ctx context.Context, patch appstate.WAPatchNam
 // is stamped in handleWAEvent: peer-recovery completions route to the
 // in-adapter waiter registry and are never projected to the public event
 // stream (issue #381, contract D3/D8 — recovery is background plumbing,
-// not an event-stream citizen), and OfflineSyncCompleted only feeds the
-// spec-110g diagnostics log. Returns true when the event was fully
-// handled and dispatch should stop.
+// not an event-stream citizen), a MediaRetry answer goes to the download
+// that waits for it, and OfflineSyncCompleted only feeds the spec-110g
+// diagnostics log. Returns true when the event was fully handled and
+// dispatch should stop.
 func (a *Adapter) preDispatch(rawEvt any) bool {
 	if asc, ok := rawEvt.(*events.AppStateSyncComplete); ok {
 		a.completePeerRecovery(asc.Name, asc.Recovery)
+		return true
+	}
+	if evt, ok := rawEvt.(*events.MediaRetry); ok {
+		a.mediaRetries.deliver(evt)
 		return true
 	}
 	if osc, ok := rawEvt.(*events.OfflineSyncCompleted); ok {

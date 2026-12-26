@@ -46,13 +46,22 @@ func migrateV9(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
-// migrateIfNeeded checks PRAGMA user_version and applies pending
-// migrations. Feature 009 — spec FR-020, FR-021. Feature 018 FR-013
-// adds the backup-before-migrate contract via MigrateOpts.
+// migrateIfNeeded checks PRAGMA user_version, initializes an unversioned
+// database and applies pending migrations. Feature 009 FR-020, FR-021.
+// Feature 018 FR-013 adds backup-before-migrate via MigrateOpts.
 func migrateIfNeeded(ctx context.Context, db *sql.DB, opts *MigrateOpts) error {
 	version, err := schemaVersion(ctx, db)
 	if err != nil {
 		return err
+	}
+
+	// schemaSQL stamps version 1. Running it on an existing schema
+	// would reset the version and replay migrations and backup rotation.
+	if version == 0 {
+		if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
+			return fmt.Errorf("sqlitehistory: apply schema: %w", err)
+		}
+		version = 1
 	}
 
 	if err := applyLegacyMigrations(ctx, db, version); err != nil {

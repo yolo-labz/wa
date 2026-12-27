@@ -113,3 +113,78 @@ func TestScheduleFiresAfterTheClockIsSetBack(t *testing.T) {
 		}
 	})
 }
+
+// Two moves of one schedule: the later time is stored and armed, then the
+// earlier move arms last and stops that timer. The earlier timer finds a row
+// that is not due. That row must get a timer back, not wait for the next start.
+func TestScheduleNotDueGetsItsTimerBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		earlier, later := now.Add(time.Hour), now.Add(2*time.Hour)
+		store, sender := newFakeScheduledStore(), &sentSender{}
+		if err := store.Put(t.Context(), buildPendingSchedule(t, "s1", domain.ScheduleKindSendText, "fixture", later, now)); err != nil {
+			t.Fatal(err)
+		}
+		safety := app.NewSafetyPipeline(allowAll{}, app.NewRateLimiter(now.Add(-30*24*time.Hour)))
+		var runner *app.ScheduleRunner
+		firer := app.NewScheduleFirer(app.ScheduleFirerConfig{
+			Store: store, Sender: sender, Safety: safety,
+			Rearm: func(ss domain.ScheduledSend) { runner.Schedule(ss) },
+		})
+		runner = app.NewScheduleRunner(store, "default", firer.Fire)
+		defer runner.Stop()
+		runner.Schedule(buildPendingSchedule(t, "s1", domain.ScheduleKindSendText, "fixture", earlier, now))
+		<-time.After(time.Until(later) - time.Minute)
+		synctest.Wait()
+		if n := sender.count(); n != 0 {
+			t.Fatalf("sent %d times before the due time", n)
+		}
+		<-time.After(2 * time.Minute)
+		synctest.Wait()
+		if n := sender.count(); n != 1 {
+			t.Fatalf("sent %d times at the due time, want 1", n)
+		}
+	})
+}
+
+// The wall clock is set back between the check in the runner and the read in
+// Fire. The row is not due at that read, and still has to fire at its time.
+func TestScheduleFiresAfterTheClockIsSetBackInFire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var back atomic.Int64
+		var stepped atomic.Bool
+		clock := func() time.Time { return time.Now().Add(-time.Duration(back.Load())) }
+		fireClock := func() time.Time {
+			if stepped.CompareAndSwap(false, true) {
+				back.Store(int64(10 * time.Minute))
+			}
+			return clock()
+		}
+		now := time.Now()
+		due := now.Add(time.Hour)
+		store, sender := newFakeScheduledStore(), &sentSender{}
+		if err := store.Put(t.Context(), buildPendingSchedule(t, "s1", domain.ScheduleKindSendText, "fixture", due, now)); err != nil {
+			t.Fatal(err)
+		}
+		safety := app.NewSafetyPipeline(allowAll{}, app.NewRateLimiter(now.Add(-30*24*time.Hour)))
+		var runner *app.ScheduleRunner
+		firer := app.NewScheduleFirer(app.ScheduleFirerConfig{
+			Store: store, Sender: sender, Safety: safety, Now: fireClock,
+			Rearm: func(ss domain.ScheduledSend) { runner.Schedule(ss) },
+		})
+		runner = app.NewScheduleRunner(store, "default", firer.Fire)
+		defer runner.Stop()
+		runner.Now = clock
+		runner.Schedule(buildPendingSchedule(t, "s1", domain.ScheduleKindSendText, "fixture", due, now))
+		<-time.After(time.Until(due) + 5*time.Minute)
+		synctest.Wait()
+		if n := sender.count(); n != 0 {
+			t.Fatalf("sent %d times before the due time on the stepped-back clock", n)
+		}
+		<-time.After(15 * time.Minute)
+		synctest.Wait()
+		if n := sender.count(); n != 1 {
+			t.Fatalf("sent %d times at the due time, want 1", n)
+		}
+	})
+}

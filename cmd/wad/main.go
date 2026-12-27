@@ -482,6 +482,7 @@ func run() error {
 	// ScheduleFirer + ScheduleRunner (FR-111). Construction panics if
 	// Safety/Store/Sender are nil — wiring drift fails at boot, not at
 	// first fire.
+	var scheduleRunner *app.ScheduleRunner
 	firer := app.NewScheduleFirer(app.ScheduleFirerConfig{
 		Store:  scheduleStore,
 		Drafts: draftStore,
@@ -490,8 +491,10 @@ func run() error {
 		Audit:  auditLog,
 		Log:    log,
 		Now:    time.Now,
+		// A schedule that is not due when its timer fires waits again here.
+		Rearm: func(ss domain.ScheduledSend) { scheduleRunner.Schedule(ss) },
 	})
-	scheduleRunner := app.NewScheduleRunner(scheduleStore, profile, firer.Fire)
+	scheduleRunner = app.NewScheduleRunner(scheduleStore, profile, firer.Fire)
 
 	softStaleSec := ParseSoftStaleThresholdSec(os.Getenv("WA_SOFT_STALE_THRESHOLD_SEC"), log)
 

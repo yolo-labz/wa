@@ -137,6 +137,12 @@ func (f *ScheduleFirer) Fire(ctx context.Context, profile, id string) {
 	if ss.State() != domain.SchedulePending {
 		return
 	}
+	// The runner fires only at or after the time a timer was armed for, so a row
+	// that is not due yet was moved before it was read. The reschedule armed its
+	// own timer; sending now would send at the old time.
+	if ss.FireAt().After(f.now()) {
+		return
+	}
 
 	// At-most-once claim: persist pending → sending BEFORE any send. If the
 	// claim cannot be taken (lost the race to cancel) or stored, nothing is sent.

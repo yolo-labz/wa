@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -112,11 +113,16 @@ func callRemote(ctx context.Context, remoteURL, token, method string, params any
 
 	resp, err := noRedirectClient.Do(req)
 	if err != nil {
+		wrapped := fmt.Errorf("dial %s: %w", endpoint, err)
 		var netErr interface{ Timeout() bool }
 		if errors.As(err, &netErr) && netErr.Timeout() {
-			return nil, 10, fmt.Errorf("remote daemon timed out: %w", err)
+			wrapped = fmt.Errorf("remote daemon timed out: %w", err)
 		}
-		return nil, 10, fmt.Errorf("dial %s: %w", endpoint, err)
+		var opErr *net.OpError
+		if errors.As(err, &opErr) && opErr.Op == "dial" {
+			return nil, exitUnavailable, wrapped // never connected: nothing was sent
+		}
+		return lostAnswer(method, exitUnavailable, wrapped)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -125,10 +131,10 @@ func callRemote(ctx context.Context, remoteURL, token, method string, params any
 	// truncating + producing an ambiguous JSON decode error.
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, 1, fmt.Errorf("read response: %w", err)
+		return lostAnswer(method, 1, fmt.Errorf("read response: %w", err))
 	}
 	if len(respBody) > maxResponseBytes {
-		return nil, 70, fmt.Errorf("remote response exceeds %d-byte cap", maxResponseBytes)
+		return lostAnswer(method, 70, fmt.Errorf("remote response exceeds %d-byte cap", maxResponseBytes))
 	}
 
 	switch {
@@ -137,7 +143,7 @@ func callRemote(ctx context.Context, remoteURL, token, method string, params any
 	case resp.StatusCode == http.StatusUnauthorized:
 		return nil, 64, errors.New("remote auth failed: missing or invalid --token (or $WA_TOKEN); HTTP 401")
 	case resp.StatusCode >= 500:
-		return nil, 70, fmt.Errorf("remote daemon returned HTTP %d: %s", resp.StatusCode, snippet(respBody))
+		return lostAnswer(method, 70, fmt.Errorf("remote daemon returned HTTP %d: %s", resp.StatusCode, snippet(respBody)))
 	case resp.StatusCode >= 400:
 		// Try to parse JSON-RPC envelope; fall back to raw status.
 		if env := tryDecodeEnvelope(respBody); env != nil && env.Error != nil {
@@ -148,7 +154,7 @@ func callRemote(ctx context.Context, remoteURL, token, method string, params any
 
 	var env rpcResponse
 	if err := json.Unmarshal(respBody, &env); err != nil {
-		return nil, 1, fmt.Errorf("unmarshal response: %w (body=%q)", err, snippet(respBody))
+		return lostAnswer(method, 1, fmt.Errorf("unmarshal response: %w (body=%q)", err, snippet(respBody)))
 	}
 	if env.Error != nil {
 		return nil, rpcCodeToExit(env.Error.Code), env.Error

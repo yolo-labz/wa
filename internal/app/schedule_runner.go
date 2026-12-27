@@ -194,13 +194,23 @@ func (r *ScheduleRunner) arm(ss domain.ScheduledSend) {
 	if old, ok := r.timers[key]; ok {
 		old.Stop()
 	}
-	r.timers[key] = time.AfterFunc(delay, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
 		// stopped + fireWg.Add under the same mu Stop takes: either
 		// this callback registers before Stop's Wait (which then
 		// blocks until Fire returns), or it observes stopped and
 		// never fires (CON-05).
 		r.mu.Lock()
-		if r.stopped {
+		// A reschedule or cancel that took over while this callback waited
+		// for mu owns the row now.
+		if r.stopped || r.timers[key] != timer {
+			r.mu.Unlock()
+			return
+		}
+		// The wall clock was set back while the timer ran: wait for the rest.
+		// Fire relies on this to tell a moved row from an early timer.
+		if early := ss.FireAt().Sub(r.Now()); early > 0 {
+			timer.Reset(early)
 			r.mu.Unlock()
 			return
 		}
@@ -210,4 +220,5 @@ func (r *ScheduleRunner) arm(ss domain.ScheduledSend) {
 		defer r.fireWg.Done()
 		r.Fire(fireCtx, profile, id)
 	})
+	r.timers[key] = timer
 }

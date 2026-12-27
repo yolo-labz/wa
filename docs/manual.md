@@ -359,7 +359,7 @@ wa send --to 120363000000000000@g.us --body "oi @5581915555394 tudo bem?" --ment
 wa send --to 120363000000000000@g.us --body "bom dia" --mention 5581915555394
 ```
 
-Exit codes: 0 ok, 10 daemon not running, 11 not-allowlisted, 12 rate-limited, 64 bad input, 75 the send was accepted but its outcome is unknown (do not resend; `wa jobs get <id>`), 1 for `send_uncertain` (do not resend; check the thread), 130 interrupted (an interrupt never recalls a frame already written: check the thread). See §8.
+Exit codes: 0 ok, 10 daemon not running, 11 not-allowlisted, 12 rate-limited, 64 bad input, 75 the send's outcome is unknown because its answer or its job poll was lost (do not resend; `wa jobs get <id>` if the message names a job, otherwise check the thread), 1 for `send_uncertain` (do not resend; check the thread), 130 interrupted (an interrupt never recalls a frame already written: check the thread). See §8.
 
 ### `wa sendMedia`
 
@@ -1381,7 +1381,7 @@ Following `sysexits.h`:
 | 11 | Not allowlisted | Recipient JID not in allowlist for the requested action |
 | 12 | Rate limited | Per-second or per-minute ordinary-send budget exceeded, warmup ramp not reached, a separate group-administration daily cap exceeded, or the daemon is shedding load |
 | 64 | Usage | Bad flags, bad JID, or invalid profile name; a message / draft / webhook id that does not exist; a recipient with no WhatsApp account, or one the server routes under a different JID; a missing or expired `--remote` token |
-| 75 | Outcome unknown | A send was accepted (it answered a job) but the CLI lost the poll: a transport error, a `jobs.get` failure or its budget running out. The message carries the job id: the send may still complete, so **do not resend**; run `wa jobs get <id>`. An interrupt keeps exit 130 and the same message |
+| 75 | Outcome unknown | A send reached the daemon, or may have, and the CLI lost the answer (connection closed, timeout, HTTP 5xx) or the poll of its job (a transport error, a `jobs.get` failure or its budget running out). The send may still complete, so **do not resend**: run `wa jobs get <id>` if the message carries a job id, otherwise check the thread, or `wa schedule list` after `wa schedule`. Exit 10 stays for a connection that was never made. An interrupt keeps exit 130 and the same message |
 | 130 | Interrupted | Ctrl-C / SIGINT. Before the daemon answered, the call is abandoned (a send keeps running detached, the CLI no longer cancels it); with a job id, `jobs.cancel` is requested, but a send whose frame is already written ends with its own outcome, not `cancelled`: for a send, look in the thread before resending |
 | 78 | Config | Bad config file, migration pre-flight failed, multi-profile ambiguity, or a `wa`/`wad` protocol-version mismatch |
 

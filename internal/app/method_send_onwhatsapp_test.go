@@ -1,11 +1,17 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/yolo-labz/wa/v2/internal/domain"
+	"github.com/yolo-labz/wa/v2/internal/observability"
 )
 
 type fakeOnWA struct {
@@ -20,6 +26,32 @@ type fakeOnWA struct {
 func (f *fakeOnWA) IsOnWhatsApp(_ context.Context, phone string) (domain.JID, bool, error) {
 	f.calls = append(f.calls, phone)
 	return f.canonical, f.on, f.err
+}
+
+func TestEnsureOnWhatsAppWarnsWithoutPhone(t *testing.T) {
+	t.Parallel()
+	phone := domain.MustJID("5511999999999@s.whatsapp.net")
+	var logs bytes.Buffer
+	checker := &fakeOnWA{err: fmt.Errorf("usync for %s: %w", phone, context.DeadlineExceeded)}
+	d := &Dispatcher{onWhatsApp: checker, log: slog.New(slog.NewJSONHandler(&logs, nil))}
+	if err := d.ensureOnWhatsApp(t.Context(), phone); err != nil {
+		t.Fatalf("lookup failure blocked send: %v", err)
+	}
+	if strings.Contains(logs.String(), phone.User()) {
+		t.Fatal("lookup warning exposed the phone number")
+	}
+	var event map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &event); err != nil {
+		t.Fatalf("want one structured warning: %v", err)
+	}
+	if event["level"] != "WARN" || event["cause"] != "deadline_exceeded" || event["jid_hash"] != observability.HashJID(phone.String()) {
+		t.Errorf("unexpected lookup warning: %v", event)
+	}
+	logs.Reset()
+	checker.err = nil
+	if err := d.ensureOnWhatsApp(t.Context(), phone); !errors.Is(err, ErrNotOnWhatsApp) || logs.Len() != 0 {
+		t.Error("a confirmed non-account should be refused without a lookup warning")
+	}
 }
 
 // TestEnsureOnWhatsApp pins the pre-send deliverability gate (ErrNotOnWhatsApp):

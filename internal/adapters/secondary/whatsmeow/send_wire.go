@@ -11,6 +11,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	waTypes "go.mau.fi/whatsmeow/types"
 
+	"github.com/yolo-labz/wa/v2/internal/app"
 	"github.com/yolo-labz/wa/v2/internal/domain"
 	"github.com/yolo-labz/wa/v2/internal/observability"
 )
@@ -40,6 +41,10 @@ func sendOnWire(ctx context.Context, method string, c whatsmeowClient, to waType
 		// No message id in the log or labels: it is in the error and audit row.
 		slog.Warn("send_uncertain: the frame may be on the wire", "method", method, "cause", cause)
 		observability.GetMetrics().RecordUncertainCause(cause)
+	} else if errors.Is(err, waClient.ErrRecipientNotOnWhatsApp) {
+		// A missing LID during recipient lookup precedes the write. Drop the
+		// upstream error text: it includes the full recipient JID.
+		err = &domain.SendNotTransmittedError{Cause: app.ErrNotOnWhatsApp}
 	}
 	observability.GetMetrics().RecordSendOutcome(method, outcome)
 	return resp, err

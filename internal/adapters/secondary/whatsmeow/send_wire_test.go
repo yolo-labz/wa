@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	waClient "go.mau.fi/whatsmeow"
 
+	"github.com/yolo-labz/wa/v2/internal/app"
 	"github.com/yolo-labz/wa/v2/internal/domain"
 )
 
@@ -58,6 +60,31 @@ func TestSendDetached_CancelAfterFrameDoesNotAbortSend(t *testing.T) {
 	o := <-done
 	if o.err != nil || o.id == "" {
 		t.Fatalf("detached send: id=%q err=%v, want the id and no error", o.id, o.err)
+	}
+}
+
+func TestSendDetached_RecipientNotOnWhatsApp(t *testing.T) {
+	fc := newFakeClient()
+	fc.ConnectedFlag = true
+	fc.SendErr = fmt.Errorf("%w: no LID found for %s from server", waClient.ErrRecipientNotOnWhatsApp, wireTestChat)
+	a := newTestAdapter(t, fc)
+	t.Cleanup(func() { _ = a.Close() })
+	msg := domain.TextMessage{Recipient: mustParseJIDT(wireTestChat), Body: "hi"}
+	_, err := a.Send(t.Context(), msg)
+	var preWire *domain.SendNotTransmittedError
+	if !errors.Is(err, app.ErrNotOnWhatsApp) || !errors.As(err, &preWire) {
+		t.Fatalf("missing LID: want pre-write recipient refusal, got %v", err)
+	}
+	if code, ok := app.IsCodedError(err); !ok || code != -32017 {
+		t.Fatalf("recipient refusal RPC code = %d, want -32017", code)
+	}
+	if strings.Contains(err.Error(), msg.Recipient.User()) {
+		t.Fatal("recipient refusal exposed the phone number")
+	}
+
+	fc.SendErr = errors.New("no LID found")
+	if _, err := a.Send(t.Context(), msg); !errors.Is(err, fc.SendErr) {
+		t.Fatalf("untyped lookup error was reclassified: %v", err)
 	}
 }
 

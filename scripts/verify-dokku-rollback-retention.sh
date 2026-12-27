@@ -1,23 +1,59 @@
 #!/usr/bin/env bash
-# verify-dokku-rollback-retention.sh --read-only <app>...   run from anywhere with ssh to the Dokku host
-# PASS per app: a manifest exists, the archive it names exists with the recorded size and sha256, and the
-# archive holds the image id that is running now or the manifest names an earlier git sha that is an
-# ancestor of the running one (a rollback target). Read-only; prints counts and ids, never secrets.
+# verify-dokku-rollback-retention.sh --read-only [--expect-sha SHA] <app>...
+# Validate the off-cache archive, not a tag or whatever is currently running.
 set -euo pipefail
-[ "${1:-}" = --read-only ] || { echo "usage: $0 --read-only <app>..." >&2; exit 2; }; shift
+[[ ${1:-} == --read-only ]] || exit 2
+shift
+want=-
+if [[ ${1:-} == --expect-sha ]]; then
+  [[ ${2:-} =~ ^[0-9a-f]{40}$ ]] || exit 2
+  want=$2; shift 2
+fi
+(( $# )) || exit 2
 host=${DOKKU_HOST:-ProxMox.Dokku}; rc=0
 for app in "$@"; do
-  out=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" "bash -s" "$app" <<'REMOTE'
-app=$1; d=$HOME/rollback-retention/$app; m=$d/latest.manifest.json
-[ -f "$m" ] || { echo "FAIL no manifest"; exit 1; }
-arch=$d/$(sed -n 's/.*"archive":"\([^"]*\)".*/\1/p' "$m"); want=$(sed -n 's/.*"sha256":"\([^"]*\)".*/\1/p' "$m"); bytes=$(sed -n 's/.*"bytes":\([0-9]*\).*/\1/p' "$m")
-[ -f "$arch" ] || { echo "FAIL archive missing"; exit 1; }
-[ "$(stat -c %s "$arch")" = "$bytes" ] || { echo "FAIL size differs"; exit 1; }
-[ "$(sha256sum "$arch" | cut -d' ' -f1)" = "$want" ] || { echo "FAIL sha256 differs"; exit 1; }
-gzip -t "$arch" || { echo "FAIL archive not readable"; exit 1; }
-echo "PASS $(sed -n 's/.*"git_sha":"\([0-9a-f]\{12\}\).*/\1/p' "$m") $bytes bytes captured $(sed -n 's/.*"captured_at":"\([^"]*\)".*/\1/p' "$m")"
+  [[ $app == wa-burocracy || $app == wa-personal ]] || exit 2
+  ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" python3 - "$app" "$want" <<'REMOTE' || rc=1
+import gzip, hashlib, json, re, sys, tarfile
+from pathlib import Path
+
+app, want = sys.argv[1:]
+d = Path.home() / 'rollback-retention' / app
+
+def require(ok, reason):
+    if not ok:
+        sys.exit(f'{app}: FAIL {reason}')
+
+def digest(stream):
+    h = hashlib.sha256()
+    for block in iter(lambda: stream.read(1 << 20), b''):
+        h.update(block)
+    return h.hexdigest()
+
+try:
+    m = json.loads((d / 'latest.manifest.json').read_text())
+    sha, img, name = m['git_sha'], m['image'], m['archive']
+    require(m['app'] == app and re.fullmatch('[0-9a-f]{40}', sha), 'identity')
+    require(want in ('-', sha), 'wrong revision')
+    require(re.fullmatch('sha256:[0-9a-f]{64}', img), 'image ID')
+    require(re.fullmatch(sha[:12] + r'-[0-9]{8}T[0-9]{6}Z\.tar\.gz', name), 'archive name')
+    path = d / name
+    require(not path.is_symlink() and path.is_file() and path.stat().st_size == m['bytes'], 'size')
+    with path.open('rb') as archive:
+        checksum = digest(archive)
+    require(checksum == m['sha256'], 'sha256')
+    # docker save by ID: one untagged image. Hash the actual config, not its filename.
+    with gzip.open(path, 'rb') as stream, tarfile.open(fileobj=stream, mode='r:') as tar:
+        entry, = json.load(tar.extractfile('manifest.json'))
+        require(not entry.get('RepoTags'), 'unexpected image tags')
+        config = tar.getmember(entry['Config'])
+        require(config.isfile(), 'image config')
+        require(img == 'sha256:' + digest(tar.extractfile(config)), 'image ID mismatch')
+        while stream.read(1 << 20):  # include the gzip trailer
+            pass
+    print(f"{app}: PASS {sha} {img} {name} {checksum} {m['bytes']}")
+except (OSError, EOFError, KeyError, TypeError, ValueError, AttributeError, tarfile.TarError):
+    sys.exit(f'{app}: FAIL missing or invalid archive/manifest')
 REMOTE
-  ) || { echo "$app: $out"; rc=1; continue; }
-  echo "$app: $out"
 done
-exit $rc
+exit "$rc"

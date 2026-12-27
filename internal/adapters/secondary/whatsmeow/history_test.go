@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yolo-labz/wa/v2/internal/domain"
@@ -91,17 +92,27 @@ func TestHistory_HS4_CtxCancel(t *testing.T) {
 	}
 }
 
-// HS6: the 30s remote-request timeout. We skip the literal 30s wait —
-// exercising it deterministically requires either testing/synctest
-// (Go 1.24+, not guaranteed here per research §D9) or a configurable
-// timeout, neither of which ships in commit 4. The path is covered by
-// code review and by the manual integration harness in commit 5.
-//
-// The closed-adapter path is a valid substitute: it exercises the
-// "no remote backfill available" branch and confirms LoadMore returns
-// whatever local data exists without blocking.
-func TestHistory_HS6_TimeoutPathDeferredToIntegration(t *testing.T) {
-	t.Skip("HS6 30s timeout path deferred to //go:build integration; see commit 5 manual harness")
+func TestHistory_HS6_TimeoutReturnsLocalAndClearsRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fc := newFakeClient()
+		fc.ConnectedFlag = true
+		a := newTestAdapter(t, fc)
+		t.Cleanup(func() { _ = a.Close() })
+		chat := domain.MustJID("15551234567@s.whatsapp.net")
+		a.AppendHistory(chat, domain.TextMessage{Recipient: chat, Body: "local"})
+
+		start := time.Now()
+		got, err := a.LoadMore(t.Context(), chat, "", 10)
+		if err != nil || len(got) != 1 || got[0].Content().Text != "local" {
+			t.Fatalf("after timeout: got %d messages, err=%v; want local message", len(got), err)
+		}
+		if elapsed := time.Since(start); elapsed != historyRequestTimeout {
+			t.Fatalf("elapsed = %v, want %v", elapsed, historyRequestTimeout)
+		}
+		if a.resolveHistoryReq(nil) {
+			t.Fatal("timed-out request accepted a late reply")
+		}
+	})
 }
 
 // Never-leak invariant: every terminal path deletes the historyReqs

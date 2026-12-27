@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/yolo-labz/wa/v2/internal/domain"
@@ -415,6 +416,13 @@ func (d *Dispatcher) ensureOnWhatsApp(ctx context.Context, jid domain.JID) error
 	}
 	canonical, on, err := d.onWhatsApp.IsOnWhatsApp(ctx, jid.User())
 	if err != nil {
+		// The upstream error itself can contain the phone number or a raw stanza.
+		log := d.log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.WarnContext(ctx, "IsOnWhatsApp lookup failed; continuing send",
+			"jid_hash", observability.HashJID(jid.String()), "cause", lookupFailureKind(err))
 		return nil
 	}
 	if !on {
@@ -429,6 +437,17 @@ func (d *Dispatcher) ensureOnWhatsApp(ctx context.Context, jid domain.JID) error
 		return RecipientMoved(jid.String(), canonical.String())
 	}
 	return nil
+}
+
+func lookupFailureKind(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return fmt.Sprintf("%T", err)
+	}
 }
 
 // auditErrDetail collapses an upstream error to its typed class for

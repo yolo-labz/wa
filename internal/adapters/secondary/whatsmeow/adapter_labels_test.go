@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	waClient "go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/store"
 	waTypes "go.mau.fi/whatsmeow/types"
@@ -16,10 +17,6 @@ import (
 	"github.com/yolo-labz/wa/v2/internal/app/porttest"
 	"github.com/yolo-labz/wa/v2/internal/domain"
 )
-
-// waBusinessProfileFake is a minimal non-nil BusinessProfile used to drive
-// DetectBusiness's "business" branch.
-var waBusinessProfileFake = waTypes.BusinessProfile{}
 
 // fakeDeviceWithJID returns a *store.Device with only ID populated — enough
 // for DetectBusiness to call GetBusinessProfile on the embedded JID.
@@ -179,46 +176,41 @@ func TestLabelsAdapter_UnassignLabeledFalse(t *testing.T) {
 	}
 }
 
-// TestAdapter_DetectBusiness_PersonalReturnsFalse asserts that a personal
-// account (whose GetBusinessProfile returns an ElementMissingError) maps
-// to (false, nil) so callers don't treat a lack of profile as a fatal.
-func TestAdapter_DetectBusiness_PersonalReturnsFalse(t *testing.T) {
-	fake := newFakeClient()
-	// Seed a paired device so DetectBusiness doesn't short-circuit on
-	// "device not paired".
-	dev := fakeDeviceWithJID(t, "5511999999999@s.whatsapp.net")
-	fake.Device = dev
-	fake.BusinessErr = errors.New("business_profile missing in response to business profile query")
+func TestAdapter_DetectBusiness(t *testing.T) {
+	dev := fakeDeviceWithJID(t, "15551234567:2@s.whatsapp.net")
+	own := dev.GetJID().ToNonAD()
+	other := waTypes.NewJID("15551234568", waTypes.DefaultUserServer)
+	for _, tc := range []struct {
+		name    string
+		profile *waTypes.BusinessProfile
+		err     error
+		want    bool
+	}{
+		{name: "own profile", profile: &waTypes.BusinessProfile{JID: own}, want: true},
+		{name: "another account", profile: &waTypes.BusinessProfile{JID: other}},
+		{name: "empty jid", profile: &waTypes.BusinessProfile{}},
+		{name: "nil profile"},
+		{name: "missing jid", err: errors.New("missing jid in business profile")},
+		{name: "missing envelope", err: &waClient.ElementMissingError{Tag: "business_profile", In: "response to business profile query"}},
+		{name: "unrelated error", err: errors.New("business_profile request failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFakeClient()
+			fake.Device, fake.BusinessProfile, fake.BusinessErr = dev, tc.profile, tc.err
+			a := openWithClient(fake, domain.NewAllowlist(), slog.Default(), nil)
+			t.Cleanup(func() { _ = a.Close() })
 
-	a := openWithClient(fake, domain.NewAllowlist(), slog.Default(), nil)
-	t.Cleanup(func() { _ = a.Close() })
-
-	got, err := a.DetectBusiness(context.Background())
-	if err != nil {
-		t.Fatalf("DetectBusiness: unexpected err %v", err)
-	}
-	if got {
-		t.Fatalf("DetectBusiness = true, want false for personal account")
-	}
-}
-
-// TestAdapter_DetectBusiness_BusinessReturnsTrue asserts that a non-nil
-// BusinessProfile collapses to true.
-func TestAdapter_DetectBusiness_BusinessReturnsTrue(t *testing.T) {
-	fake := newFakeClient()
-	dev := fakeDeviceWithJID(t, "5511999999999@s.whatsapp.net")
-	fake.Device = dev
-	fake.BusinessProfile = &waBusinessProfileFake
-
-	a := openWithClient(fake, domain.NewAllowlist(), slog.Default(), nil)
-	t.Cleanup(func() { _ = a.Close() })
-
-	got, err := a.DetectBusiness(context.Background())
-	if err != nil {
-		t.Fatalf("DetectBusiness: unexpected err %v", err)
-	}
-	if !got {
-		t.Fatalf("DetectBusiness = false, want true for business account")
+			got, err := a.DetectBusiness(t.Context())
+			if got != tc.want || (err == nil) != tc.want {
+				t.Fatalf("DetectBusiness = (%v, %v), want confirmed=%v", got, err, tc.want)
+			}
+			if tc.err != nil && !errors.Is(err, tc.err) {
+				t.Fatalf("lost probe error: %v", err)
+			}
+			if !slices.Equal(fake.BusinessCalls, []waTypes.JID{own}) {
+				t.Fatal("expected one profile query for the non-device JID")
+			}
+		})
 	}
 }
 

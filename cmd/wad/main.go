@@ -121,6 +121,21 @@ func pollsPort(p *wmAdapter.PollManagerAdapter) app.PollManager {
 	return p
 }
 
+// businessForLabels gates labels.* on positive evidence. A failed probe
+// leaves labels unavailable (-32114) without declaring the account personal.
+func businessForLabels(paired, enabled bool, detect func(context.Context) (bool, error), log *slog.Logger) bool {
+	if !paired || !enabled {
+		return false
+	}
+	business, err := detect(context.Background())
+	if err != nil {
+		log.Warn("business account unknown; labels disabled", "err", err)
+		return false
+	}
+	log.Info("business-account status detected", "is_business", business)
+	return business
+}
+
 // version is the daemon's public semver, injected at build time via
 //
 //	go build -ldflags "-X main.version=vX.Y.Z" ./cmd/wad
@@ -453,17 +468,7 @@ func run() error {
 		log.Info("paired; warmup epoch resolved", "ts", sessionCreatedAt)
 	}
 
-	// Detect business-account status (T3-22). Only meaningful once paired;
-	// personal accounts get -32114 on labels.* regardless of the flag.
-	isBusiness := false
-	if paired {
-		if detected, dErr := waAdapter.DetectBusiness(context.Background()); dErr == nil {
-			isBusiness = detected
-			log.Info("business-account status detected", "is_business", isBusiness)
-		} else {
-			log.Warn("business-account detection failed, defaulting to personal", "err", dErr)
-		}
-	}
+	isBusiness := businessForLabels(paired, cfg.Features.Labels, waAdapter.DetectBusiness, log)
 
 	// Shared SafetyPipeline (FR-003, T1-10 R-03). Both the dispatcher and
 	// the ScheduleFirer go through the SAME allowlist + rate-limit budget,

@@ -106,9 +106,7 @@ type whatsmeowClient interface {
 
 	// Business labels (feature 017 T3-21, FR-120..122).
 	// SendAppState pushes a LabelEdit/LabelChat/LabelMessage mutation
-	// into the WA appstate pipeline. GetBusinessProfile is called once
-	// at pair-time to detect whether the linked device is a Business
-	// account; personal accounts return a non-nil error.
+	// into the WA appstate pipeline.
 	SendAppState(ctx context.Context, patch appstate.PatchInfo) error
 
 	// FetchAppState pulls a collection from the server. With fullSync it
@@ -127,6 +125,8 @@ type whatsmeowClient interface {
 	// the app-state peer-recovery fallback (issue #381) to request an
 	// unencrypted copy of a collection whose local snapshot diverged.
 	SendPeerMessage(ctx context.Context, message *waE2E.Message) (waClient.SendResponse, error)
+
+	// GetBusinessProfile can confirm a business profile, not a personal account.
 	GetBusinessProfile(ctx context.Context, jid waTypes.JID) (*waTypes.BusinessProfile, error)
 
 	// Blocklist (feature 018 T2-09, FR-018/FR-019). GetBlocklist reads the

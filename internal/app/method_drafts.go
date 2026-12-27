@@ -362,6 +362,26 @@ func newDraftID() string {
 	return "drf-" + hex.EncodeToString(b[:])
 }
 
+// newDraftPayload builds the payload that draft.approve will send. It refuses
+// a media draft whose body is not its caption: approve would refuse it too, so
+// nobody could ever approve it.
+func newDraftPayload(p draftCreateParams, target domain.JID) (domain.DraftKind, draftPayload, error) {
+	payload := draftPayload{To: target.String(), Body: p.Body}
+	if p.Path == "" {
+		if p.Body == "" {
+			return 0, payload, ErrInvalidParams
+		}
+		return domain.DraftKindSend, payload, nil
+	}
+	if p.Body != "" && p.Body != p.Caption {
+		return 0, payload, InvalidParams("the text of a media draft goes in caption; leave body empty")
+	}
+	payload.Path = p.Path
+	payload.Mime = "application/octet-stream"
+	payload.Caption = p.Caption
+	return domain.DraftKindSendMedia, payload, nil
+}
+
 // handleDraftCreate implements "draft.create": enqueue a human-review
 // draft for a text or media send. The draft expires per the domain
 // default if nobody decides; approval routes through the normal send
@@ -381,15 +401,9 @@ func (d *Dispatcher) handleDraftCreate(ctx context.Context, raw json.RawMessage)
 	if p.Path, err = d.confinePath(ctx, "draft.create", p.Path); err != nil {
 		return nil, err
 	}
-	kind := domain.DraftKindSend
-	payload := draftPayload{To: target.String(), Body: p.Body}
-	if p.Path != "" {
-		kind = domain.DraftKindSendMedia
-		payload.Path = p.Path
-		payload.Mime = "application/octet-stream"
-		payload.Caption = p.Caption
-	} else if p.Body == "" {
-		return nil, ErrInvalidParams
+	kind, payload, err := newDraftPayload(p, target)
+	if err != nil {
+		return nil, err
 	}
 	enc, err := json.Marshal(payload)
 	if err != nil {

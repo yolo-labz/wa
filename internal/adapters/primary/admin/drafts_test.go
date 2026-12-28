@@ -307,6 +307,17 @@ func TestAdminDraftUnsettledDecision(t *testing.T) {
 	}
 }
 
+func TestAdminDraftApprovedWithoutOutcome(t *testing.T) {
+	d := domain.Draft{State: domain.DraftApproved}
+	if got := draftStatus(d.State, d.Result.Outcome); got != draftUncertain {
+		t.Errorf("approved without outcome: status %q, want %q", got, draftUncertain)
+	}
+	decision, msg, status := draftDecision("approve", d, nil, nil)
+	if decision != "uncertain" || msg != draftUncertain || status != http.StatusAccepted {
+		t.Fatalf("approved without outcome: %q %q %d", decision, msg, status)
+	}
+}
+
 func TestAdminDraftUncertain(t *testing.T) {
 	f := newDraftRig(t)
 	f.put(t, "one", "")

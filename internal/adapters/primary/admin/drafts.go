@@ -44,8 +44,6 @@ func draftStatus(state domain.DraftState, outcome domain.DraftOutcome) string {
 			return "Approved. WhatsApp accepted the message. Delivery is not confirmed."
 		case domain.DraftOutcomeFailed:
 			return "Approved. Send failed before transmission."
-		case "":
-			return "Approved before sending was enabled. No send attempted."
 		}
 	}
 	return draftUncertain
@@ -200,6 +198,9 @@ func draftDecision(step string, d domain.Draft, readErr, rpcErr error) (string, 
 	case errors.Is(rpcErr, domain.ErrDraftState) || d.State == domain.DraftExpired:
 		return "conflict", msg, http.StatusConflict
 	case d.State == domain.DraftApproved && step == "approve":
+		if d.Result.Outcome == "" {
+			return draftUnread(step)
+		}
 		return string(d.Result.Outcome), msg, http.StatusOK
 	case d.State == domain.DraftRejected && step == "reject":
 		return "rejected", msg, http.StatusOK

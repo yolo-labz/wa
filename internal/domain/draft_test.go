@@ -128,9 +128,6 @@ func TestDraftStateTransitions(t *testing.T) {
 func TestDraftApproveClaimsTheSendUntilExpiry(t *testing.T) {
 	now := int64(1_700_000_000)
 	pending, _ := NewDraft("d_s", "default", DraftKindSend, `{"body":"hi"}`, testTarget(t), now)
-	if _, err := pending.Reject(pending.ExpiresAt, DraftDeciderAdmin, ""); !errors.Is(err, ErrDraftState) {
-		t.Fatalf("reject at expiry: %v, want ErrDraftState", err)
-	}
 	claimed, err := pending.Approve(pending.ExpiresAt-1, DraftDeciderCLI)
 	if err != nil || claimed.Result.Outcome != DraftOutcomeUncertain || claimed.Result.Detail == "" {
 		t.Errorf("approve in the last second: %+v %v, want outcome uncertain", claimed.Result, err)

@@ -59,16 +59,17 @@ func (a *Adapter) BackfillRecent(ctx context.Context) (ForceSyncResult, error) {
 	return a.ForceHistorySync(ctx, domain.JID{}, historyRoundTripCap)
 }
 
-// waitLoggedIn requires both client flags and, after a forced reconnect,
-// a fresh Connected event. The flags alone can describe the previous login.
+// waitLoggedIn blocks until the client reports connected AND logged-in, or
+// returns a typed error on deadline / cancellation / shutdown. It bridges
+// the async gap between Reconnect returning and login completing. It polls
+// rather than subscribing to events because the adapter's event fan-out is
+// already committed to the bridge; a short bounded poll keeps this
+// self-contained and leak-free by construction.
 func (a *Adapter) waitLoggedIn(ctx context.Context) error {
 	if a.closed.Load() || a.client == nil {
 		return fmt.Errorf("BackfillRecent: %w", domain.ErrDisconnected)
 	}
-	ready := func() bool {
-		return !a.backfillAwaitingLogin.Load() && a.client.IsConnected() && a.client.IsLoggedIn()
-	}
-	if ready() {
+	if a.client.IsConnected() && a.client.IsLoggedIn() {
 		return nil
 	}
 	wait := a.backfillLoginWait
@@ -92,7 +93,7 @@ func (a *Adapter) waitLoggedIn(ctx context.Context) error {
 		case <-deadline.C:
 			return fmt.Errorf("BackfillRecent: %w: login not restored within %s", domain.ErrDisconnected, wait)
 		case <-tick.C:
-			if ready() {
+			if a.client.IsConnected() && a.client.IsLoggedIn() {
 				return nil
 			}
 		}

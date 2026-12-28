@@ -116,9 +116,9 @@ func NewScheduleFirer(cfg ScheduleFirerConfig) *ScheduleFirer {
 	}
 }
 
-// DraftPayload is the minimal JSON shape persisted in a draft row for
+// draftPayload is the minimal JSON shape persisted in a draft row for
 // kind=send / send_media: exactly what draft.approve sends.
-type DraftPayload struct {
+type draftPayload struct {
 	To      string `json:"to"`
 	Body    string `json:"body,omitempty"`
 	Path    string `json:"path,omitempty"`
@@ -283,7 +283,7 @@ func (f *ScheduleFirer) createDraft(ctx context.Context, ss domain.ScheduledSend
 	if f.drafts == nil {
 		return errors.New("schedule fire: drafts port nil")
 	}
-	payload := DraftPayload{
+	payload := draftPayload{
 		To:   ss.Recipient().String(),
 		Body: ss.Body(),
 	}

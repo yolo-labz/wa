@@ -94,7 +94,6 @@ type Config struct {
 	Tokens       TokenStore
 	Audit        app.AuditLog
 	RPC          Dispatcher
-	Drafts       DraftReader
 	AuditTail    AuditTail // nil: the audit view says the log is not file-backed
 	Log          *slog.Logger
 	Pairer       Pairer       // nil: no pairing routes
@@ -189,10 +188,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/tokens/issue", s.authed(s.issueToken))
 	mux.HandleFunc("POST /admin/tokens/revoke", s.authed(s.revokeToken))
 	mux.HandleFunc("GET /admin/audit", s.authed(s.auditTail))
-	mux.HandleFunc("GET /admin/drafts", s.authed(s.drafts))
-	mux.HandleFunc("POST /admin/drafts/confirm", s.draftPost("confirm"))
-	mux.HandleFunc("POST /admin/drafts/approve", s.draftPost("approve"))
-	mux.HandleFunc("POST /admin/drafts/reject", s.draftPost("reject"))
 	mux.HandleFunc("GET /admin/allowlist", s.authed(s.allowlist))
 	mux.HandleFunc("POST /admin/allowlist/add", s.authed(s.allowChange("add", domain.AuditGrant)))
 	mux.HandleFunc("GET /admin/session/logout", s.authed(s.unlinkPage))

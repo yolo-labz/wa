@@ -95,7 +95,7 @@ func adminStatus(d *app.Dispatcher) admin.StatusSource {
 // scoped token DB: single-token auth has no scopes (SR-116-01). Returns
 // the bound address (nil when not listening) and a shutdown func. pair
 // (nil: no pairing routes) is told of each PairSuccess on events.
-func startAdminHTTP(ctx context.Context, profile string, audit app.AuditLog, rpc admin.Dispatcher, drafts admin.DraftReader, status admin.StatusSource, pair admin.Pairer, events eventsPumpSource, log *slog.Logger) (net.Addr, func(context.Context) error) {
+func startAdminHTTP(ctx context.Context, profile string, audit app.AuditLog, rpc admin.Dispatcher, status admin.StatusSource, pair admin.Pairer, events eventsPumpSource, log *slog.Logger) (net.Addr, func(context.Context) error) {
 	noop := func(context.Context) error { return nil }
 	addr := os.Getenv("WAD_ADMIN_ADDR")
 	if addr == "" {
@@ -127,7 +127,7 @@ func startAdminHTTP(ctx context.Context, profile string, audit app.AuditLog, rpc
 			origins = append(origins, o)
 		}
 	}
-	cfg := admin.Config{Profile: profile, HTTPSOrigins: origins, Tokens: adminTokenShim{store}, Audit: audit, RPC: rpc, Drafts: drafts, Pairer: pair, Status: status, Log: log}
+	cfg := admin.Config{Profile: profile, HTTPSOrigins: origins, Tokens: adminTokenShim{store}, Audit: audit, RPC: rpc, Pairer: pair, Status: status, Log: log}
 	if file, ok := audit.(*slogaudit.Audit); ok {
 		cfg.AuditTail = adminAuditShim{file}
 	}

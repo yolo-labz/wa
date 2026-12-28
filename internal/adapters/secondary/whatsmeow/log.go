@@ -3,9 +3,7 @@ package whatsmeow
 import (
 	"fmt"
 	"log/slog"
-	"slices"
 
-	waBinary "go.mau.fi/whatsmeow/binary"
 	waLog "go.mau.fi/whatsmeow/util/log"
 )
 
@@ -27,29 +25,6 @@ type slogWALog struct {
 func (s *slogWALog) line(msg string, args []any) string {
 	if s.bare {
 		return msg
-	}
-	// Node.String renders XML, including attributes and message content.
-	// Keep the handler tag and timing without formatting the node itself.
-	var safe []any
-	for i, arg := range args {
-		switch node := arg.(type) {
-		case *waBinary.Node:
-			if node == nil {
-				continue
-			}
-			arg = node.Tag
-		case waBinary.Node:
-			arg = node.Tag
-		default:
-			continue
-		}
-		if safe == nil {
-			safe = slices.Clone(args)
-		}
-		safe[i] = arg
-	}
-	if safe != nil {
-		args = safe
 	}
 	return fmt.Sprintf(msg, args...)
 }

@@ -73,6 +73,9 @@ const (
 	// AuditUnlink — spec 116 FR-116-03: the admin UI's typed-confirm
 	// session.logout; an intent row before, an outcome row after.
 	AuditUnlink
+	// Admin review records intent before dispatch and the result afterwards.
+	AuditDraftApprove
+	AuditDraftReject
 )
 
 // AuditForAction maps an allowlist Action to the audit kind that records it.
@@ -150,6 +153,8 @@ var auditActionNames = [...]string{
 	int(AuditPairCancel):             "pair_cancel",
 	int(AuditPairSuccessAfterCancel): "pair_success_after_cancel",
 	int(AuditUnlink):                 "session_unlink",
+	int(AuditDraftApprove):           "draft_approve",
+	int(AuditDraftReject):            "draft_reject",
 }
 
 // String returns the canonical lowercase name of the audit action.

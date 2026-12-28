@@ -139,17 +139,7 @@ type draftDecisionParams struct {
 // after the claim leaves the row approved/uncertain, which nothing re-sends.
 // A send error after the claim carries the same outcome as draft.get.
 func (d *Dispatcher) handleDraftApprove(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
-	if d.drafts == nil {
-		return nil, ErrMethodNotFound
-	}
-	var p draftDecisionParams
-	if err := parseParams(raw, &p); err != nil {
-		return nil, err
-	}
-	if p.ID == "" {
-		return nil, ErrInvalidParams
-	}
-	by, err := parseDecider(p.By, domain.DraftDeciderCLI)
+	p, by, err := d.parseDraftDecision(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -190,29 +180,47 @@ func (d *Dispatcher) handleDraftApprove(ctx context.Context, raw json.RawMessage
 // draft's target, is refused rather than sent differently from what the
 // reviewer read.
 func (d *Dispatcher) sendDraft(ctx context.Context, draft domain.Draft, claim claimFunc) (sendResult, error) {
-	var p draftPayload
+	p, err := PreviewDraft(draft)
+	if err != nil {
+		return sendResult{}, err
+	}
+	if draft.Kind == domain.DraftKindSend {
+		return d.sendText(ctx, sendParams{To: p.To, Body: p.Body}, claim)
+	}
+	return d.sendMediaMessage(ctx, sendMediaParams{To: p.To, Path: p.Path, Mime: p.Mime, Caption: p.Caption}, claim)
+}
+
+// PreviewDraft decodes the stored proposal exactly as approval will. The
+// admin page never approximates an unsupported operation or a different JID.
+func PreviewDraft(draft domain.Draft) (DraftPayload, error) {
+	var p DraftPayload
 	dec := json.NewDecoder(strings.NewReader(draft.PayloadJSON))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
-		return sendResult{}, InvalidParams("the stored draft payload is not sendable")
+		return p, InvalidParams("the stored draft payload is not sendable")
 	}
 	if to, err := domain.Parse(p.To); err != nil || to != draft.TargetJID {
-		return sendResult{}, InvalidParams("the stored draft payload does not address the draft's target")
+		return p, InvalidParams("the stored draft payload does not address the draft's target")
 	}
 	switch draft.Kind {
 	case domain.DraftKindSend:
 		if p.Path != "" || p.Mime != "" || p.Caption != "" {
-			return sendResult{}, InvalidParams("the text draft includes media fields")
+			return p, InvalidParams("the text draft includes media fields")
 		}
-		return d.sendText(ctx, sendParams{To: p.To, Body: p.Body}, claim)
+		if p.Body == "" {
+			return p, ErrInvalidParams
+		}
 	case domain.DraftKindSendMedia:
 		if p.Body != "" && p.Body != p.Caption {
-			return sendResult{}, InvalidParams("the media draft body does not match its caption")
+			return p, InvalidParams("the media draft body does not match its caption")
 		}
-		return d.sendMediaMessage(ctx, sendMediaParams{To: p.To, Path: p.Path, Mime: p.Mime, Caption: p.Caption}, claim)
+		if p.Path == "" {
+			return p, ErrInvalidParams
+		}
 	default:
-		return sendResult{}, InvalidParams("a " + draft.Kind.String() + " draft cannot be approved: only send and send_media can")
+		return p, InvalidParams("a " + draft.Kind.String() + " draft cannot be approved: only send and send_media can")
 	}
+	return p, nil
 }
 
 const (
@@ -260,7 +268,12 @@ func (d *Dispatcher) draftTransportError(ctx context.Context, id domain.MessageI
 		outcome = domain.DraftOutcomeFailed
 		publicErr = &draftSendFailedError{cause: err}
 	}
-	d.log.ErrorContext(ctx, "draft.approve: transport error", "outcome", string(outcome), "err", cause)
+	// A transport error can quote the message or media path.
+	if transportOf(ctx) == "admin" {
+		d.log.ErrorContext(ctx, "draft.approve: transport error", "outcome", string(outcome), "class", auditErrDetail(cause))
+	} else {
+		d.log.ErrorContext(ctx, "draft.approve: transport error", "outcome", string(outcome), "err", cause)
+	}
 	return publicErr
 }
 
@@ -290,17 +303,7 @@ func (d *Dispatcher) settleDraft(ctx context.Context, draft domain.Draft, res se
 
 // handleDraftReject implements "draft.reject".
 func (d *Dispatcher) handleDraftReject(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
-	if d.drafts == nil {
-		return nil, ErrMethodNotFound
-	}
-	var p draftDecisionParams
-	if err := parseParams(raw, &p); err != nil {
-		return nil, err
-	}
-	if p.ID == "" {
-		return nil, ErrInvalidParams
-	}
-	by, err := parseDecider(p.By, domain.DraftDeciderCLI)
+	p, by, err := d.parseDraftDecision(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -327,15 +330,30 @@ func parseDraftState(s string) (domain.DraftState, error) {
 	return 0, ErrInvalidParams
 }
 
-func parseDecider(s string, fallback domain.DraftDecider) (domain.DraftDecider, error) {
-	if s == "" {
-		return fallback, nil
+func (d *Dispatcher) parseDraftDecision(ctx context.Context, raw json.RawMessage) (draftDecisionParams, domain.DraftDecider, error) {
+	var p draftDecisionParams
+	if d.drafts == nil {
+		return p, "", ErrMethodNotFound
 	}
-	dec := domain.DraftDecider(s)
-	if !dec.IsValid() || dec == domain.DraftDeciderTimeout {
-		return "", ErrInvalidParams
+	if err := parseParams(raw, &p); err != nil {
+		return p, "", err
 	}
-	return dec, nil
+	if p.ID == "" {
+		return p, "", ErrInvalidParams
+	}
+	// Only the server can attribute a decision to the admin UI. The
+	// public by parameter still accepts just cli and skill.
+	if transportOf(ctx) == "admin" {
+		return p, domain.DraftDeciderAdmin, nil
+	}
+	switch domain.DraftDecider(p.By) {
+	case "", domain.DraftDeciderCLI:
+		return p, domain.DraftDeciderCLI, nil
+	case domain.DraftDeciderSkill:
+		return p, domain.DraftDeciderSkill, nil
+	default:
+		return p, "", ErrInvalidParams
+	}
 }
 
 // draftCreateParams is the JSON-RPC params for "draft.create" (feature
@@ -365,8 +383,8 @@ func newDraftID() string {
 // newDraftPayload builds the payload that draft.approve will send. It refuses
 // a media draft whose body is not its caption: approve would refuse it too, so
 // nobody could ever approve it.
-func newDraftPayload(p draftCreateParams, target domain.JID) (domain.DraftKind, draftPayload, error) {
-	payload := draftPayload{To: target.String(), Body: p.Body}
+func newDraftPayload(p draftCreateParams, target domain.JID) (domain.DraftKind, DraftPayload, error) {
+	payload := DraftPayload{To: target.String(), Body: p.Body}
 	if p.Path == "" {
 		if p.Body == "" {
 			return 0, payload, ErrInvalidParams

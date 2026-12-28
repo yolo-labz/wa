@@ -462,17 +462,20 @@ The admin UI is a small server-rendered web console for one daemon (one profile)
 | `GET /admin` | Status: health and reasons, paired, connected, masked account, linked device, ingest times, storage. It reads the same snapshot as `/readyz`. |
 | `GET /admin/pair` | Add the account (below), with `POST /admin/pair/start` and `POST /admin/pair/cancel`. Shown only when the daemon was started with the pairing port. |
 | `GET /admin/session/logout` | Unlink this device (below); the form posts to `POST /admin/session/logout`. |
+| `GET /admin/drafts` | Open drafts and the 20 most recent decisions. Select a draft to see the full recipient and message or the file name and caption. |
 | `GET /admin/allowlist` | Per-action grants, JIDs masked. Add and revoke per action with `POST /admin/allowlist/add` and `POST /admin/allowlist/remove`. |
 | `GET /admin/tokens` | Token list. `POST /admin/tokens/issue` shows the secret once; `POST /admin/tokens/revoke` ends that token's sessions. You cannot revoke the token behind your own session; sign out instead. |
 | `GET /admin/audit` | The last 200 audit records, newest first, checked against the HMAC chain. A broken chain shows as a banner. |
 
 Every state-changing form carries a CSRF token. Each change first writes an `intent` audit row and refuses with 503 if the log cannot be written. Its result is written afterwards; if that second write fails the page says `audit_incomplete` and further changes stay refused until the log accepts writes again.
 
+**Drafts.** “Review before sending” posts to `POST /admin/drafts/confirm`. It shows the recipient and content again without sending. “Approve and send now” (`POST /admin/drafts/approve`) sends a real message through `draft.approve`, subject to the same allowlist, rate limits and media path restrictions. “Reject draft” (`POST /admin/drafts/reject`) calls `draft.reject` without sending. Expired or decided drafts have no action buttons. WhatsApp accepting a message does not confirm delivery. If the send is uncertain or the page closes during approval, check the chat, do not send again. Open the draft to check its status.
+
 **Pairing.** An unpaired daemon offers "Pair this account". The QR is a credential: it is served only as a same-origin PNG behind a single-use link that lives at most 60 s, the page refreshes every 5 s without script, and only the session that started the flow sees it (a second session sees "pairing in progress"). The flow ends, and its QR is dropped, on any of: Cancel, signing out, the session expiring, the token being revoked or expiring, the 3 minute window, or daemon shutdown. Each cancel writes `pair_cancel` with the cause. If WhatsApp links the device after the flow ended (the daemon cannot undo that), the success is recorded as `pair_success_after_cancel` and `/admin` shows a banner; if you did not expect it, unlink the device. A pairing started here prints no QR to the terminal and writes no temporary page.
 
 **Unlink.** `Unlink` logs this daemon's device out of WhatsApp (other devices and message history are untouched). Nothing unlinks from a link or a GET: the page asks you to type the profile name, and a mismatch does nothing. A running pairing flow is cancelled first (cause `unlink`). The page says "Unlinked." only when the daemon confirmed it. If it reports a failure the device may be half-unlinked: check the daemon and run `wa pair --reset` on the host. Your admin session stays valid, so you can pair again from the same page.
 
-**Audit actions** written by the UI (source `admin`): `admin_login`, `admin_logout`, `token_issue`, `token_revoke`, `grant` and `revoke` (allowlist), `pair_start`, `pair_cancel`, `pair_success_after_cancel`, `session_unlink`.
+**Audit actions** written by the UI (source `admin`): `admin_login`, `admin_logout`, `token_issue`, `token_revoke`, `grant` and `revoke` (allowlist), `pair_start`, `pair_cancel`, `pair_success_after_cancel`, `session_unlink`, `draft_approve` and `draft_reject`.
 
 #### Login limits and `tailscale serve`
 

@@ -109,6 +109,40 @@ LIMIT ?
 	return out, rows.Err()
 }
 
+// Review lists one page of open drafts (soonest expiry first) and the
+// latest decisions in one snapshot. List is oldest-first and includes the
+// payload, so reversing its first page would lose newer decisions.
+func (s *Store) Review(ctx context.Context, profile string, now int64, offset, limit int) ([]domain.DraftSummary, error) {
+	const cols = "id, target_jid, kind, state, expires_at, decided_at, outcome"
+	const q = `
+WITH pending AS (
+    SELECT ` + cols + ` FROM drafts
+    WHERE profile = ? AND state = ? AND expires_at > ?
+    ORDER BY expires_at, id LIMIT ? OFFSET ?
+), recent AS (
+    SELECT ` + cols + ` FROM drafts
+    WHERE profile = ? AND state <> ?
+    ORDER BY decided_at DESC, id DESC LIMIT ?
+)
+SELECT * FROM pending UNION ALL SELECT * FROM recent
+`
+	rows, err := s.db.QueryContext(ctx, q, profile, domain.DraftPendingReview, now, limit+1, offset,
+		profile, domain.DraftPendingReview, limit)
+	if err != nil {
+		return nil, fmt.Errorf("sqlitedrafts: review: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []domain.DraftSummary
+	for rows.Next() {
+		var d domain.DraftSummary
+		if err := rows.Scan(&d.ID, &d.Target, &d.Kind, &d.State, &d.ExpiresAt, &d.DecidedAt, &d.Outcome); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 // Approve implements app.DraftStore.
 func (s *Store) Approve(ctx context.Context, profile, id string, at time.Time, by domain.DraftDecider) (domain.Draft, error) {
 	return s.transition(ctx, profile, id, func(d domain.Draft) (domain.Draft, error) {

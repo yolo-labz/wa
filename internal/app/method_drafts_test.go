@@ -113,7 +113,7 @@ func TestDraftListPendingDefault(t *testing.T) {
 func TestDraftRejectRecordsReason(t *testing.T) {
 	store := newMemDraftStore()
 	jid, _ := domain.Parse("5511999999999@s.whatsapp.net")
-	d1, _ := domain.NewDraft("d1", "default", domain.DraftKindSend, `{"body":"hi"}`, jid, 1700000000)
+	d1, _ := domain.NewDraft("d1", "default", domain.DraftKindSend, `{"body":"hi"}`, jid, time.Now().Unix())
 	_ = store.Put(context.Background(), d1)
 
 	disp := dispatchWithDrafts(store, "default")
@@ -127,11 +127,16 @@ func TestDraftRejectRecordsReason(t *testing.T) {
 	}
 }
 
-func TestDraftApproveRejectsTimeoutDecider(t *testing.T) {
+func TestDraftRejectsReservedDeciders(t *testing.T) {
 	disp := dispatchWithDrafts(newMemDraftStore(), "default")
-	_, err := disp.handleDraftApprove(context.Background(), json.RawMessage(`{"id":"d1","by":"timeout"}`))
-	if !errors.Is(err, ErrInvalidParams) {
-		t.Fatalf("err: got %v want ErrInvalidParams", err)
+	for _, by := range []string{"timeout", "admin"} {
+		params, _ := json.Marshal(draftDecisionParams{ID: "d1", By: by})
+		if _, err := disp.handleDraftApprove(t.Context(), params); !errors.Is(err, ErrInvalidParams) {
+			t.Fatalf("approve as %s: got %v want ErrInvalidParams", by, err)
+		}
+		if _, err := disp.handleDraftReject(t.Context(), params); !errors.Is(err, ErrInvalidParams) {
+			t.Fatalf("reject as %s: got %v want ErrInvalidParams", by, err)
+		}
 	}
 }
 

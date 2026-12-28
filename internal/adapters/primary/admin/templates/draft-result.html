@@ -1,0 +1,9 @@
+{{template "draft-head" .}}
+<h1>Draft decision · {{.Profile}}</h1>
+<p><strong>{{.Status}}</strong></p>
+{{if .Receipt}}<p>Message ID: <code>{{.Receipt}}</code></p>{{end}}
+{{if .AuditIncomplete}}<p class="error">audit_incomplete: the audit log did not record the result. This does not undo the decision.</p>{{end}}
+<a href="/admin/drafts?id={{.ID}}">Check draft status</a>
+</main>
+</body>
+</html>

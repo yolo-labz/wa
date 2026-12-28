@@ -54,7 +54,7 @@ func TestManualDocumentsAdminSurface(t *testing.T) {
 	for _, a := range []domain.AuditAction{
 		domain.AuditAdminLogin, domain.AuditAdminLogout, domain.AuditTokenIssue, domain.AuditTokenRevoke,
 		domain.AuditGrant, domain.AuditRevoke, domain.AuditPairStart, domain.AuditPairCancel,
-		domain.AuditPairSuccessAfterCancel, domain.AuditUnlink,
+		domain.AuditPairSuccessAfterCancel, domain.AuditUnlink, domain.AuditDraftApprove, domain.AuditDraftReject,
 	} {
 		if !strings.Contains(section, "`"+a.String()+"`") {
 			t.Errorf("manual's Admin UI section never names audit action %q", a.String())

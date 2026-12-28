@@ -112,7 +112,11 @@ func (a *Adapter) handleWAEvent(rawEvt any) bool {
 func (a *Adapter) onConnectionEvent(ce domain.ConnectionEvent) {
 	connected := ce.State == domain.ConnConnected
 	a.wsConnected.Store(connected)
-	if connected && a.presenceOffline.Load() {
+	if !connected {
+		return
+	}
+	a.backfillAwaitingLogin.Store(false)
+	if a.presenceOffline.Load() {
 		a.announceUnavailable()
 	}
 }

@@ -4,10 +4,69 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"go.mau.fi/whatsmeow/types/events"
 
 	"github.com/yolo-labz/wa/v2/internal/domain"
 )
+
+// Manual disconnect leaves whatsmeow's login bit set. Model a transport
+// that rejects history requests until the next Connected event.
+func TestBackfillRecent_RequiresFreshLoginAfterReconnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fc := newFakeClient()
+		fc.Device = fakeDeviceWithJID(t, "15559876543:1@s.whatsapp.net")
+		fc.ConnectedFlag, fc.LoggedInFlag = true, true
+		a := newTestAdapter(t, fc)
+		defer func() { _ = a.Close() }()
+		withNewest(a, domain.MustJID("15551234567@s.whatsapp.net"))
+		fc.dispatch(&events.Connected{}) // first login
+		if err := a.Reconnect(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		fc.SendErr = domain.ErrDisconnected
+		done := make(chan struct{})
+		var result ForceSyncResult
+		var err error
+		go func() {
+			defer close(done)
+			result, err = a.BackfillRecent(t.Context())
+		}()
+		synctest.Wait()
+		early := len(fc.SentMessages)
+		built := len(fc.BuildHSReqs)
+		fc.SendErr = nil
+		fc.dispatch(&events.Connected{}) // new login, no second watchdog trigger
+		<-done
+		synctest.Wait()
+		fresh := len(fc.SentMessages) - early
+		if built != 0 || early != 0 || fresh != 1 || err != nil || !result.Requested {
+			t.Fatalf("before fresh login: built=%d sent=%d; after: sent=%d; requested=%v err=%v", built, early, fresh, result.Requested, err)
+		}
+	})
+}
+
+func TestBackfillRecent_ReconnectTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fc := newFakeClient()
+		fc.ConnectedFlag, fc.LoggedInFlag = true, true
+		a := newTestAdapter(t, fc)
+		defer func() { _ = a.Close() }()
+		withNewest(a, domain.MustJID("15551234567@s.whatsapp.net"))
+		fc.dispatch(&events.Connected{})
+		if err := a.Reconnect(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		start := time.Now()
+		_, err := a.BackfillRecent(t.Context())
+		if !errors.Is(err, domain.ErrDisconnected) || time.Since(start) != backfillLoginWaitDefault || len(fc.BuildHSReqs) != 0 {
+			t.Fatalf("without fresh login: waited=%s built=%d err=%v", time.Since(start), len(fc.BuildHSReqs), err)
+		}
+	})
+}
 
 // Already connected + logged in → BackfillRecent fires a global on-demand
 // pull immediately (no wait) and forwards historyRoundTripCap as the count.

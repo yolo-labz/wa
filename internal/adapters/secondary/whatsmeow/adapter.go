@@ -238,6 +238,10 @@ type Adapter struct {
 	// unset means reachability is not tracked (legacy behaviour).
 	recoveryEv atomic.Value
 
+	// A manual disconnect in whatsmeow leaves IsLoggedIn true. Only a
+	// Connected event after the disconnect can release the recovery sweep.
+	backfillAwaitingLogin atomic.Bool
+
 	// backfillLoginWait bounds how long BackfillRecent waits for the
 	// post-reconnect login to settle before issuing its on-demand pull
 	// (spec 110g backfill extension). Zero means backfillLoginWaitDefault.
@@ -541,6 +545,7 @@ func (a *Adapter) Reconnect(ctx context.Context) error {
 		return nil
 	}
 	a.client.Disconnect()
+	a.backfillAwaitingLogin.Store(true) // arm before Connect can deliver the event
 	if err := a.client.Connect(); err != nil {
 		return fmt.Errorf("whatsmeow reconnect: %w", err)
 	}

@@ -129,7 +129,7 @@ func TestScheduleNotDueGetsItsTimerBack(t *testing.T) {
 		var runner *app.ScheduleRunner
 		firer := app.NewScheduleFirer(app.ScheduleFirerConfig{
 			Store: store, Sender: sender, Safety: safety,
-			Rearm: func(ss domain.ScheduledSend) { runner.Schedule(ss) },
+			Rearm: func(ctx context.Context, ss domain.ScheduledSend) { runner.Rearm(ctx, ss) },
 		})
 		runner = app.NewScheduleRunner(store, "default", firer.Fire)
 		defer runner.Stop()
@@ -170,7 +170,7 @@ func TestScheduleFiresAfterTheClockIsSetBackInFire(t *testing.T) {
 		var runner *app.ScheduleRunner
 		firer := app.NewScheduleFirer(app.ScheduleFirerConfig{
 			Store: store, Sender: sender, Safety: safety, Now: fireClock,
-			Rearm: func(ss domain.ScheduledSend) { runner.Schedule(ss) },
+			Rearm: func(ctx context.Context, ss domain.ScheduledSend) { runner.Rearm(ctx, ss) },
 		})
 		runner = app.NewScheduleRunner(store, "default", firer.Fire)
 		defer runner.Stop()
@@ -212,10 +212,10 @@ func TestScheduleStaleRearmKeepsTheNewerTimer(t *testing.T) {
 		var runner *app.ScheduleRunner
 		firer := app.NewScheduleFirer(app.ScheduleFirerConfig{
 			Store: store, Sender: sender, Safety: safety,
-			Rearm: func(snapshot domain.ScheduledSend) {
+			Rearm: func(ctx context.Context, snapshot domain.ScheduledSend) {
 				// The second update completes after Get but before the old rearm.
 				move(near)
-				runner.Schedule(snapshot)
+				runner.Rearm(ctx, snapshot)
 			},
 		})
 		runner = app.NewScheduleRunner(store, "default", func(ctx context.Context, profile, id string) {
@@ -246,39 +246,58 @@ func TestScheduleStaleRearmKeepsTheNewerTimer(t *testing.T) {
 	})
 }
 
-// arm keeps a timer that is not later than the new time and replaces a later one.
-func TestArmKeepsTheEarlierTimer(t *testing.T) {
+// Rearm restores a timer only for a row that nothing changed through the runner
+// since the calling callback was armed, and only when no timer is armed.
+func TestRearmRestoresOnlyAnUnchangedRow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		now := time.Now()
 		row := func(at time.Time) domain.ScheduledSend {
 			return buildPendingSchedule(t, "s1", domain.ScheduleKindSendText, "fixture", at, now)
 		}
-		early, late := row(now.Add(time.Hour)), row(now.Add(49*time.Hour))
+		due, later := row(now.Add(time.Hour)), row(now.Add(2*time.Hour))
+		store := newFakeScheduledStore()
 		fired := 0
-		runner := app.NewScheduleRunner(newFakeScheduledStore(), "default", func(context.Context, string, string) { fired++ })
+		fireCtxs := make(chan context.Context, 4)
+		runner := app.NewScheduleRunner(store, "default", func(ctx context.Context, _, _ string) { fired++; fireCtxs <- ctx })
 		defer runner.Stop()
-		runner.Schedule(early)
-		runner.Schedule(early) // same time: nothing to replace
-		runner.Schedule(late)  // later: the earlier timer stays
+		runner.Rearm(t.Context(), due) // not called from a runner callback
+		if runner.Pending() != 0 {
+			t.Fatalf("armed %d timers without a runner callback", runner.Pending())
+		}
+		runner.Schedule(due)
+		<-time.After(time.Hour)
+		synctest.Wait()
+		if fired != 1 {
+			t.Fatalf("fired %d times, want 1", fired)
+		}
+		firstCtx := <-fireCtxs
+		runner.Rearm(firstCtx, later) // nothing changed since that callback was armed
 		if runner.Pending() != 1 {
-			t.Fatalf("armed timers: %d, want 1", runner.Pending())
+			t.Fatalf("the missing timer was not restored: %d armed", runner.Pending())
 		}
-		<-time.After(59 * time.Minute)
-		synctest.Wait()
-		if fired != 0 {
-			t.Fatalf("sent before the due time: %d", fired)
+		runner.Rearm(firstCtx, later)
+		if runner.Pending() != 1 {
+			t.Fatalf("Rearm added a timer: %d armed", runner.Pending())
 		}
-		<-time.After(2 * time.Minute)
+		runner.Schedule(later) // a newer move: the first callback no longer speaks for the row
+		<-time.After(time.Hour)
 		synctest.Wait()
-		if fired != 1 || runner.Pending() != 0 {
-			t.Fatalf("at T+1h: fired %d, armed %d; want 1 and 0", fired, runner.Pending())
+		if fired != 2 {
+			t.Fatalf("fired %d times, want 2", fired)
 		}
-		runner.Schedule(late)
-		runner.Schedule(row(now.Add(30 * time.Minute))) // earlier: it replaces the later timer
-		<-time.After(time.Minute)
-		synctest.Wait()
-		if fired != 2 || runner.Pending() != 0 {
-			t.Fatalf("after the earlier move: fired %d, armed %d; want 2 and 0", fired, runner.Pending())
+		fireCtx := <-fireCtxs
+		runner.Rearm(firstCtx, later)
+		if runner.Pending() != 0 {
+			t.Fatalf("Rearm armed a timer for a callback that was superseded: %d", runner.Pending())
+		}
+		runner.Rearm(fireCtx, later) // the second callback is current again
+		if runner.Pending() != 1 {
+			t.Fatalf("the missing timer was not restored: %d armed", runner.Pending())
+		}
+		runner.Cancel("default", "s1")
+		runner.Rearm(fireCtx, later)
+		if runner.Pending() != 0 {
+			t.Fatalf("Rearm armed a timer after a cancel: %d", runner.Pending())
 		}
 	})
 }

@@ -492,7 +492,7 @@ func run() error {
 		Log:    log,
 		Now:    time.Now,
 		// A schedule that is not due when its timer fires waits again here.
-		Rearm: func(ss domain.ScheduledSend) { scheduleRunner.Schedule(ss) },
+		Rearm: func(ctx context.Context, ss domain.ScheduledSend) { scheduleRunner.Rearm(ctx, ss) },
 	})
 	scheduleRunner = app.NewScheduleRunner(scheduleStore, profile, firer.Fire)
 

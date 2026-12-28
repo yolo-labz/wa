@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/yolo-labz/wa/v2/internal/app"
 	"github.com/yolo-labz/wa/v2/internal/domain"
@@ -40,7 +41,12 @@ type HistoryStoreFactory func(t *testing.T) HistoryStoreHarness
 // standalone runner; the clauses live in RunHistoryStoreContract.
 func runHistoryStoreContract(t *testing.T, factory Factory) {
 	t.Helper()
-	RunHistoryStoreContract(t, func(t *testing.T) HistoryStoreHarness { return factory(t) })
+	// The full suites use in-memory fakes. With no reply, both queries
+	// below the requested limit wait for the real 30 s backfill timer.
+	runBackfill := func(name string, f func(*testing.T)) bool {
+		return t.Run(name, func(t *testing.T) { synctest.Test(t, f) })
+	}
+	runHistoryClauses(t, func(t *testing.T) HistoryStoreHarness { return factory(t) }, runBackfill)
 }
 
 // RunHistoryStoreContract exercises the HS1–HS6 clauses from
@@ -56,10 +62,15 @@ func runHistoryStoreContract(t *testing.T, factory Factory) {
 // guarantee for those adapters.
 func RunHistoryStoreContract(t *testing.T, factory HistoryStoreFactory) {
 	t.Helper()
+	// Standalone stores use real SQLite I/O, outside synctest.
+	runHistoryClauses(t, factory, t.Run)
+}
 
+func runHistoryClauses(t *testing.T, factory HistoryStoreFactory, runBackfill func(string, func(*testing.T)) bool) {
+	t.Helper()
 	chat := domain.MustJID("5511999999999")
 
-	t.Run("HS1_local_happy", func(t *testing.T) {
+	runBackfill("HS1_local_happy", func(t *testing.T) {
 		a := factory(t)
 		// Seed 5 messages in insertion (ascending-timestamp) order.
 		for i := range 5 {
@@ -81,7 +92,7 @@ func RunHistoryStoreContract(t *testing.T, factory HistoryStoreFactory) {
 		}
 	})
 
-	t.Run("HS2_remote_backfill", func(t *testing.T) {
+	runBackfill("HS2_remote_backfill", func(t *testing.T) {
 		a := factory(t)
 		if !a.SupportsRemoteBackfill() {
 			t.Skip("adapter does not support remote backfill; HS2 is whatsmeow-only")

@@ -258,7 +258,9 @@ func registerScheduleMessage(srv *mcp.Server, call Caller) {
 		if err != nil {
 			return nil, nil, invalidParams("send_at must be RFC 3339, for example 2026-11-10T09:00:00-03:00")
 		}
-		if !at.After(time.Now()) {
+		// With a key the daemon decides: a repeat after the due time gets its first
+		// receipt back, and a new key in the past is still refused there.
+		if in.Key == "" && !at.After(time.Now()) {
 			return nil, nil, invalidParams("send_at is in the past; use wa_send_message for immediate sends")
 		}
 		p, err := withIdemKey(map[string]any{"to": in.To, "body": in.Body, "fireAt": at.Unix()}, in.Key)

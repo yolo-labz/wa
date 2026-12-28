@@ -41,8 +41,9 @@ type ScheduleFirer struct {
 	audit     AuditLog
 	log       *slog.Logger
 	now       func() time.Time
-	newID     func() string         // draft-id generator; defaults to ULID
-	isContact func(domain.JID) bool // optional: when true, send_text is routed to a draft
+	newID     func() string              // draft-id generator; defaults to ULID
+	isContact func(domain.JID) bool      // optional: when true, send_text is routed to a draft
+	rearm     func(domain.ScheduledSend) // optional: waits again for a row that is not due at its timer
 
 	retryDelay  time.Duration // first backoff between claim/load retries
 	claimErrors atomic.Int64  // schedule_claim_error_total
@@ -73,6 +74,9 @@ type ScheduleFirerConfig struct {
 	Now       func() time.Time
 	NewID     func() string
 	IsContact func(domain.JID) bool
+	// Rearm waits again for a row whose timer fired before its time. Without
+	// it, such a row waits for the next start.
+	Rearm func(domain.ScheduledSend)
 	// ClaimRetryDelay is the first backoff (doubling) between retries of a
 	// failed load/claim; defaults to 1 s.
 	ClaimRetryDelay time.Duration
@@ -107,6 +111,7 @@ func NewScheduleFirer(cfg ScheduleFirerConfig) *ScheduleFirer {
 		now:        now,
 		newID:      cfg.NewID,
 		isContact:  cfg.IsContact,
+		rearm:      cfg.Rearm,
 		retryDelay: cmp.Or(cfg.ClaimRetryDelay, time.Second),
 	}
 }
@@ -135,6 +140,16 @@ func (f *ScheduleFirer) Fire(ctx context.Context, profile, id string) {
 	}
 	// Concurrent cancel / duplicate fire short-circuit.
 	if ss.State() != domain.SchedulePending {
+		return
+	}
+	// This timer was armed for a time the row no longer has: the row was moved
+	// before it was read, or the wall clock was set back. Sending now would send
+	// at the old time. The move armed its own timer, unless an earlier move
+	// armed after it and stopped that one. So wait here for the time the row has.
+	if ss.FireAt().After(f.now()) {
+		if f.rearm != nil {
+			f.rearm(ss)
+		}
 		return
 	}
 

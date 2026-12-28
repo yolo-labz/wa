@@ -13,3 +13,7 @@
   Full race/shuffle run: 33 packages passed, exit 0 (`wa-demo-evidence/go-tests.txt`).
 - [ ] T4 Coordinator: exact-head independent full GLM gate after capacity recovers;
   PR/merge serialization. Worker must not self-certify this gate.
+  PR #387 merged as `a617bb9`. Lines 147 and 148 of the
+  [handoff](../../docs/swarm-2026-09-21.md#handoff--gates) still record
+  the independent review as pending.
+  No exact-head verdict was found. The merge alone does not prove approval.

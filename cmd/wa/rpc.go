@@ -197,6 +197,21 @@ func interruptNote(method, other string) string {
 	return other
 }
 
+// lostAnswer is the result of a request that may have reached the daemon but
+// got no usable answer. A send may then have gone out, or a message may be
+// scheduled, so it must not end like "the daemon is not running", which invites
+// the caller to repeat it.
+func lostAnswer(method string, code int, err error) (json.RawMessage, int, error) {
+	note := "the send may still complete: do not resend; check the thread"
+	switch {
+	case method == "schedule.send":
+		note = "the message may be scheduled: do not schedule it again; check `wa schedule list`"
+	case !app.IsSendClass(method):
+		return nil, code, err
+	}
+	return nil, exitOutcomeUnknown, fmt.Errorf("%w; %s", err, note)
+}
+
 // callAndCloseCtx is callAndClose that an interrupt can end: when ctx is
 // done before the answer, the socket closes, which cancels the daemon's
 // call, and the result is exit 130. A remote call is abandoned the same way.
@@ -225,7 +240,7 @@ func callAndCloseCtx(ctx context.Context, socketPath, method string, params any)
 		return nil, 130, fmt.Errorf("interrupted; %s", interruptNote(method, fmt.Sprintf("the daemon cancels %s when the connection closes", method)))
 	}
 	if err != nil {
-		return nil, 1, err
+		return lostAnswer(method, 1, err)
 	}
 	if rpcErr != nil {
 		return nil, rpcCodeToExit(rpcErr.Code), rpcErr

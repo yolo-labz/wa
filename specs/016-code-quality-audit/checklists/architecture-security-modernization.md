@@ -35,11 +35,18 @@
 
 - [x] CHK011 Are audit log fields complete per OWASP Logging Cheat Sheet requirements? **RESOLVED**: plan.md Phase 6.5 adds `source` field and explicit `event_time` vs `log_time` distinction. [plan.md Phase 6.5] [Gap]
 
-- [ ] CHK012 Does the rate limiter specification address inter-message jitter distribution? **DEFERRED**: This is a functional behavior change to the rate limiter, not a code quality refactoring. Tracked as a future feature requirement for the safety pipeline. The baileys-antiban gaussian jitter research is documented in research.md for when this work is scoped. [spec.md FR requirements] [Gap — out of scope for refactoring feature]
+- [ ] CHK012 Does the rate limiter specify inter-message jitter? **DEFERRED**:
+  `internal/app/method_send.go:16-19` describes opt-in typing delay, not a
+  distribution in the limiter. A new delay policy is outside this refactor.
 
-- [ ] CHK013 Is the new-contact penalty specified? **DEFERRED**: Same rationale as CHK012. Functional rate limiter enhancement, not refactoring. [spec.md FR requirements] [Gap — out of scope]
+- [ ] CHK013 Is a new-contact penalty specified? **OUT OF SCOPE**:
+  `internal/app/safety.go:24-27` calls `Allow()` without a recipient. [Feature
+  113](../../113-no-daily-send-caps/constitution-amendment.md) removed the daily
+  new-recipient limit. Do not restore it as a refactor.
 
-- [ ] CHK014 Is identical-message deduplication specified? **DEFERRED**: Same rationale as CHK012. Functional addition, not refactoring. [spec.md FR requirements] [Gap — out of scope]
+- [ ] CHK014 Is identical-message deduplication specified? **DEFERRED**:
+  `internal/app/method_send.go:93-97` matches caller-supplied idempotency keys.
+  Suppressing identical text across different keys would change behavior.
 
 - [x] CHK015 Does the plan specify `go mod verify` in CI? **RESOLVED**: spec.md FR-016 and plan.md Phase 5.6 both specify `go mod verify` in CI. [plan.md Phase 5.6] [Gap]
 
@@ -71,7 +78,10 @@
 
 - [x] CHK025 Are coverage thresholds defined per layer? **RESOLVED**: spec.md FR-020 and plan.md Phase 5.5 specify: domain+app ≥90%, adapters ≥50%, cmd ≥40%, total ≥70% using vladopajic/go-test-coverage. SC-009 added. [spec.md FR-020, plan.md Phase 5.5] [Gap]
 
-- [ ] CHK026 Does the plan address property-based testing (`rapid` library)? **DEFERRED**: `rapid` is a new dependency addition beyond the scope of a code quality refactoring. Research findings documented in research.md for future adoption. Native fuzz targets (FuzzJIDParse) cover the immediate need. [plan.md Phase 5] [Gap — future enhancement]
+- [ ] CHK026 Does the plan address property-based testing with `rapid`?
+  **DEFERRED**: `go.mod` does not include `rapid`. The native targets are
+  `FuzzParse` in `internal/domain/jid_fuzz_test.go:8` and `FuzzRateLimit` in
+  `internal/app/ratelimiter_fuzz_test.go:16`.
 
 - [x] CHK027 Is `slog.LogValuer` specified for all relevant domain types? **RESOLVED**: spec.md FR-013 expanded to include JID, Message (truncated+redacted), and Session (redact sensitive). plan.md Phase 5.3 updated with all three. [spec.md FR-013, plan.md Phase 5.3] [Completeness]
 
@@ -109,9 +119,14 @@
 
 - [x] CHK038 Does any artifact address `go-deadlock`? **RESOLVED**: plan.md Phase 1.1 now mentions go-deadlock as a development validation tool for the C-001 fix. [plan.md Phase 1.1] [Gap]
 
-- [ ] CHK039 Is porttest/ specified to gain fuzz-based contract tests via `rapid.MakeFuzz`? **DEFERRED**: Same rationale as CHK026 — `rapid` is a new dependency. [Gap — future enhancement]
+- [ ] CHK039 Does `internal/app/porttest/` use `rapid.MakeFuzz`? **DEFERRED**:
+  no such target. As in CHK026, adding `rapid` would require a new dependency.
 
-- [ ] CHK040 Does quickstart.md include a security-specific check? **DEFERRED**: quickstart.md will be updated after implementation when the actual PRAGMA verification command is known. Tracked. [quickstart.md] [Coverage — update post-implementation]
+- [x] CHK040 Does quickstart.md include a security-specific check? **RESOLVED**:
+  [quickstart](../quickstart.md) steps 11 and 12 check SQLite pragmas and the
+  audit chain. The DSNs set both pragmas in
+  `internal/adapters/secondary/sqlitestore/store.go:90-91` and
+  `internal/adapters/secondary/sqlitehistory/store.go:141-142`.
 
 - [x] CHK041 Is there a requirement for `PRAGMA quick_check` on SQLite open? **RESOLVED**: plan.md Phase 6.4 specifies `PRAGMA quick_check` on startup for session.db. [plan.md Phase 6.4] [Gap]
 
@@ -120,8 +135,9 @@
 ## Notes
 
 - **Total items**: 41
-- **Resolved**: 35/41 (85%)
-- **Deferred with justification**: 5/41 (12%) — CHK012-014 (rate limiter jitter/penalty/dedup are functional changes, not refactoring), CHK026/039 (`rapid` library is a new dependency addition), CHK040 (quickstart update post-implementation)
+- **Resolved**: 36/41 (88%)
+- **Deferred or out of scope**: 5/41 (12%): CHK012, CHK013, CHK014, CHK026 and
+  CHK039.
 - **Unresolvable**: 0
 - **Traceability**: 41/41 items (100%) have resolution status with artifact references
 - **Research sources**: 5 deep-research agents covering 60+ primary sources

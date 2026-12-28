@@ -268,58 +268,20 @@ func mintLabelID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// DetectBusiness calls GetBusinessProfile for the paired device's own JID
-// and returns true iff the server answers with a non-nil profile. A
-// personal account returns a typed ElementMissingError from whatsmeow; we
-// collapse that to (false, nil) so callers can act on the bool. Other
-// errors (network, auth) propagate unchanged.
-//
-// Callers MUST persist the result via sqlitestore.SetIsBusiness so the
-// flag survives restarts without re-issuing the IQ.
+// DetectBusiness confirms a business profile only for the paired account.
+// A missing business_profile element or an unparseable profile.jid leaves
+// the account type unknown. Neither proves the account is personal.
 func (a *Adapter) DetectBusiness(ctx context.Context) (bool, error) {
-	dev := a.client.Store()
-	if dev == nil || dev.ID == nil {
+	own := a.client.Store().GetJID().ToNonAD()
+	if own.IsEmpty() || own.User == "" {
 		return false, errors.New("labels: DetectBusiness: device not paired")
 	}
-	ownJID := *dev.ID
-	profile, err := a.client.GetBusinessProfile(ctx, ownJID.ToNonAD())
+	profile, err := a.client.GetBusinessProfile(ctx, own)
 	if err != nil {
-		// ElementMissingError (returned for personal accounts) means
-		// "no business profile" — NOT an error from our perspective.
-		if isElementMissing(err) {
-			return false, nil
-		}
 		return false, err
 	}
-	if profile == nil {
-		return false, nil
+	if profile == nil || profile.JID.ToNonAD() != own {
+		return false, errors.New("labels: no matching business profile for paired account")
 	}
 	return true, nil
-}
-
-// isElementMissing sniffs for the whatsmeow *ElementMissingError wrapper
-// without importing the type directly (it is in the whatsmeow package root
-// and would introduce a cycle). The error message shape is stable since
-// 2021.
-func isElementMissing(err error) bool {
-	// nil check for safety; callers already gate on err != nil.
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	// whatsmeow formats this error as:
-	//   "<tag> missing in response to business profile query"
-	// We match loosely on the "business_profile" substring which is
-	// stable across whatsmeow versions.
-	return containsBusinessProfileTag(msg)
-}
-
-func containsBusinessProfileTag(s string) bool {
-	const needle = "business_profile"
-	for i := 0; i+len(needle) <= len(s); i++ {
-		if s[i:i+len(needle)] == needle {
-			return true
-		}
-	}
-	return false
 }

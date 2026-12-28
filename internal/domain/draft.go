@@ -100,19 +100,20 @@ func (k DraftKind) AlwaysDraft() bool {
 }
 
 // DraftDecider is the identity of whoever transitioned a draft. The sweeper
-// uses "timeout"; interactive flows use "cli" or "skill".
+// uses "timeout"; interactive flows use "cli", "skill" or "admin".
 type DraftDecider string
 
 // Canonical DraftDecider values.
 const (
 	DraftDeciderCLI     DraftDecider = "cli"
 	DraftDeciderSkill   DraftDecider = "skill"
+	DraftDeciderAdmin   DraftDecider = "admin"
 	DraftDeciderTimeout DraftDecider = "timeout"
 )
 
-// IsValid reports whether d is one of the three declared deciders.
+// IsValid reports whether d is a declared decider.
 func (d DraftDecider) IsValid() bool {
-	return d == DraftDeciderCLI || d == DraftDeciderSkill || d == DraftDeciderTimeout
+	return d == DraftDeciderCLI || d == DraftDeciderSkill || d == DraftDeciderAdmin || d == DraftDeciderTimeout
 }
 
 // ErrDraftState is the categorical error for all draft transition failures.
@@ -152,6 +153,15 @@ type DraftResult struct {
 	MessageID  MessageID // set when accepted; on uncertain, when the transport knew it
 	AcceptedAt int64     // unix seconds; accepted only
 	Detail     string    // why, for uncertain and failed
+}
+
+// DraftSummary is a queue entry without the message, file path or reason.
+type DraftSummary struct {
+	ID, Target           string
+	Kind                 DraftKind
+	State                DraftState
+	ExpiresAt, DecidedAt int64
+	Outcome              DraftOutcome
 }
 
 // Draft is the aggregate covering every operation the daemon surfaces to a
@@ -264,7 +274,7 @@ func (d Draft) Approve(at int64, by DraftDecider) (Draft, error) {
 		return d, fmt.Errorf("%w: cannot approve from %s", ErrDraftState, d.State)
 	}
 	if !by.IsValid() || by == DraftDeciderTimeout {
-		return d, fmt.Errorf("%w: approve requires cli|skill decider, got %q", ErrDraftState, by)
+		return d, fmt.Errorf("%w: approve requires an interactive decider, got %q", ErrDraftState, by)
 	}
 	if at < d.CreatedAt {
 		return d, fmt.Errorf("%w: decided_at %d before created_at %d", ErrDraftInvariant, at, d.CreatedAt)
@@ -286,10 +296,13 @@ func (d Draft) Reject(at int64, by DraftDecider, reason string) (Draft, error) {
 		return d, fmt.Errorf("%w: cannot reject from %s", ErrDraftState, d.State)
 	}
 	if !by.IsValid() || by == DraftDeciderTimeout {
-		return d, fmt.Errorf("%w: reject requires cli|skill decider, got %q", ErrDraftState, by)
+		return d, fmt.Errorf("%w: reject requires an interactive decider, got %q", ErrDraftState, by)
 	}
 	if at < d.CreatedAt {
 		return d, fmt.Errorf("%w: decided_at %d before created_at %d", ErrDraftInvariant, at, d.CreatedAt)
+	}
+	if at >= d.ExpiresAt {
+		return d, fmt.Errorf("%w: cannot reject, expired at %d", ErrDraftState, d.ExpiresAt)
 	}
 	d.State = DraftRejected
 	d.DecidedAt = at

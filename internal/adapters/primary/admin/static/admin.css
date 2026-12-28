@@ -14,3 +14,13 @@ label.check input { display: inline; width: auto; }
 .qr img { display: block; width: 320px; height: 320px; image-rendering: pixelated; }
 .health-down { color: #a40000; }
 .health-degraded { color: #8a5a00; }
+.drafts { overflow-wrap: anywhere; }
+.drafts h2 { font-size: 1.1rem; margin-bottom: .5rem; }
+.drafts ul { list-style: none; padding: 0; }
+.drafts li { border-bottom: 1px solid #dde1e7; padding-bottom: .75rem; }
+.drafts a { display: inline-block; padding: .65rem .25rem; }
+.drafts button { width: 100%; min-height: 3rem; font: inherit; margin: 1rem 0; }
+.draft-copy { white-space: pre-wrap; padding: .75rem; background: #f6f7f9; border-inline-start: .25rem solid #5475a3; }
+@media (max-width: 40rem) {
+  main { margin: 0 auto; padding: 1rem; overflow-wrap: anywhere; }
+}

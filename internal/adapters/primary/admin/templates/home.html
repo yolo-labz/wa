@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>wa admin</title><link rel="stylesheet" href="/admin/static/admin.css"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>wa admin</title><link rel="stylesheet" href="/admin/static/admin.css"></head>
 <body>
 <main>
 <h1>wa admin · {{.Profile}}</h1>
 {{if .AuditIncomplete}}<p class="error">audit_incomplete: an admin action took effect but its audit record failed. Further changes are refused until the audit log accepts writes again.</p>{{end}}
 {{if .PairLate}}<p class="error">A pairing was linked after it was cancelled: WhatsApp has already linked the device. If you did not expect it, unlink the device.</p>{{end}}
-<nav><a href="/admin/allowlist">Allowlist</a> · <a href="/admin/tokens">Tokens</a> · <a href="/admin/audit">Audit</a> · <a href="/admin/session/logout">Unlink</a>{{if .Pair}} · <a href="/admin/pair">Pair</a>{{end}}</nav>
+<nav><a href="/admin/drafts">Drafts</a> · <a href="/admin/allowlist">Allowlist</a> · <a href="/admin/tokens">Tokens</a> · <a href="/admin/audit">Audit</a> · <a href="/admin/session/logout">Unlink</a>{{if .Pair}} · <a href="/admin/pair">Pair</a>{{end}}</nav>
 <p>Signed in with token <strong>{{.TokenName}}</strong>.</p>
 {{with .Status}}
 <h2>Status</h2>

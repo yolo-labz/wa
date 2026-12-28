@@ -202,32 +202,36 @@ func TestScheduleStaleRearmKeepsTheNewerTimer(t *testing.T) {
 			t.Fatal(err)
 		}
 		safety := app.NewSafetyPipeline(allowAll{}, app.NewRateLimiter(now.Add(-30*24*time.Hour)))
-		var d *app.Dispatcher
+		// Timer callbacks read the dispatcher and the runner through atomics:
+		// the race detector sees the same order the test does.
+		var dispatcher atomic.Pointer[app.Dispatcher]
+		var runnerPtr atomic.Pointer[app.ScheduleRunner]
 		move := func(at time.Time) {
 			p := json.RawMessage(fmt.Sprintf(`{"id":"s1","fireAt":%d}`, at.Unix()))
-			if _, err := d.Handle(t.Context(), "schedule.update", p); err != nil {
+			if _, err := dispatcher.Load().Handle(t.Context(), "schedule.update", p); err != nil {
 				t.Errorf("move to %v: %v", at, err)
 			}
 		}
-		var runner *app.ScheduleRunner
 		firer := app.NewScheduleFirer(app.ScheduleFirerConfig{
 			Store: store, Sender: sender, Safety: safety,
 			Rearm: func(ctx context.Context, snapshot domain.ScheduledSend) {
 				// The second update completes after Get but before the old rearm.
 				move(near)
-				runner.Rearm(ctx, snapshot)
+				runnerPtr.Load().Rearm(ctx, snapshot)
 			},
 		})
-		runner = app.NewScheduleRunner(store, "default", func(ctx context.Context, profile, id string) {
+		runner := app.NewScheduleRunner(store, "default", func(ctx context.Context, profile, id string) {
 			if time.Now().Equal(old) {
 				move(far) // The original callback started but has not loaded the row.
 			}
 			firer.Fire(ctx, profile, id)
 		})
-		d = app.NewDispatcher(app.DispatcherConfig{
+		runnerPtr.Store(runner)
+		d := app.NewDispatcher(app.DispatcherConfig{
 			Events: blockingEvents{}, Safety: safety, Audit: nopAudit{}, Profile: "default",
 			Scheduled: store, ScheduleRunner: runner,
 		})
+		dispatcher.Store(d)
 		defer func() { _ = d.Close() }()
 		defer runner.Stop()
 		runner.Schedule(row)
@@ -256,9 +260,9 @@ func TestRearmRestoresOnlyAnUnchangedRow(t *testing.T) {
 		}
 		due, later := row(now.Add(time.Hour)), row(now.Add(2*time.Hour))
 		store := newFakeScheduledStore()
-		fired := 0
 		fireCtxs := make(chan context.Context, 4)
-		runner := app.NewScheduleRunner(store, "default", func(ctx context.Context, _, _ string) { fired++; fireCtxs <- ctx })
+		var fired atomic.Int32
+		runner := app.NewScheduleRunner(store, "default", func(ctx context.Context, _, _ string) { fired.Add(1); fireCtxs <- ctx })
 		defer runner.Stop()
 		runner.Rearm(t.Context(), due) // not called from a runner callback
 		if runner.Pending() != 0 {
@@ -267,8 +271,8 @@ func TestRearmRestoresOnlyAnUnchangedRow(t *testing.T) {
 		runner.Schedule(due)
 		<-time.After(time.Hour)
 		synctest.Wait()
-		if fired != 1 {
-			t.Fatalf("fired %d times, want 1", fired)
+		if fired.Load() != 1 {
+			t.Fatalf("fired %d times, want 1", fired.Load())
 		}
 		firstCtx := <-fireCtxs
 		runner.Rearm(firstCtx, later) // nothing changed since that callback was armed
@@ -282,8 +286,8 @@ func TestRearmRestoresOnlyAnUnchangedRow(t *testing.T) {
 		runner.Schedule(later) // a newer move: the first callback no longer speaks for the row
 		<-time.After(time.Hour)
 		synctest.Wait()
-		if fired != 2 {
-			t.Fatalf("fired %d times, want 2", fired)
+		if fired.Load() != 2 {
+			t.Fatalf("fired %d times, want 2", fired.Load())
 		}
 		fireCtx := <-fireCtxs
 		runner.Rearm(firstCtx, later)

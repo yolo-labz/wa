@@ -212,9 +212,16 @@ func (r *ScheduleRunner) Stop() {
 	r.fireWg.Wait()
 }
 
+// arm is the start path: it loads the snapshot Start read. A row that the
+// dispatcher moved or cancelled while Start was loading belongs to that
+// call. Its timer is newer than this snapshot, or a cancel removed it.
 func (r *ScheduleRunner) arm(ss domain.ScheduledSend) {
+	key := runnerKey(ss.Profile(), ss.ID())
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.changes[key] != 0 {
+		return
+	}
 	r.armLocked(ss)
 }
 

@@ -188,3 +188,97 @@ func TestScheduleFiresAfterTheClockIsSetBackInFire(t *testing.T) {
 		}
 	})
 }
+
+// Found by w56:pG in the GPT review of 920a2fbb (loop/reviews/PR-80-REARM-w56-pG.md).
+// The old callback still holds the row as it was before a newer move, so its
+// rearm must not replace the timer that the newer move installed.
+func TestScheduleStaleRearmKeepsTheNewerTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		old, far, near := now.Add(time.Hour), now.Add(49*time.Hour), now.Add(2*time.Hour)
+		store, sender := newFakeScheduledStore(), &sentSender{}
+		row := buildPendingSchedule(t, "s1", domain.ScheduleKindSendText, "fixture", old, now)
+		if err := store.Put(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+		safety := app.NewSafetyPipeline(allowAll{}, app.NewRateLimiter(now.Add(-30*24*time.Hour)))
+		var d *app.Dispatcher
+		move := func(at time.Time) {
+			p := json.RawMessage(fmt.Sprintf(`{"id":"s1","fireAt":%d}`, at.Unix()))
+			if _, err := d.Handle(t.Context(), "schedule.update", p); err != nil {
+				t.Errorf("move to %v: %v", at, err)
+			}
+		}
+		var runner *app.ScheduleRunner
+		firer := app.NewScheduleFirer(app.ScheduleFirerConfig{
+			Store: store, Sender: sender, Safety: safety,
+			Rearm: func(snapshot domain.ScheduledSend) {
+				// The second update completes after Get but before the old rearm.
+				move(near)
+				runner.Schedule(snapshot)
+			},
+		})
+		runner = app.NewScheduleRunner(store, "default", func(ctx context.Context, profile, id string) {
+			if time.Now().Equal(old) {
+				move(far) // The original callback started but has not loaded the row.
+			}
+			firer.Fire(ctx, profile, id)
+		})
+		d = app.NewDispatcher(app.DispatcherConfig{
+			Events: blockingEvents{}, Safety: safety, Audit: nopAudit{}, Profile: "default",
+			Scheduled: store, ScheduleRunner: runner,
+		})
+		defer func() { _ = d.Close() }()
+		defer runner.Stop()
+		runner.Schedule(row)
+		for _, at := range []time.Time{old, near, far} {
+			<-time.After(time.Until(at))
+			synctest.Wait()
+			got, err := store.Get(t.Context(), "default", "s1")
+			if err != nil || !got.FireAt().Equal(near) {
+				t.Fatalf("latest move missing: %v, %v", got.FireAt(), err)
+			}
+			n := sender.count()
+			if at.Equal(old) && n != 0 || !at.Equal(old) && n != 1 {
+				t.Errorf("want exactly one send at T+2h, got %d by T+%v (state %s, timers %d)", n, at.Sub(now), got.State(), runner.Pending())
+			}
+		}
+	})
+}
+
+// arm keeps a timer that is not later than the new time and replaces a later one.
+func TestArmKeepsTheEarlierTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		row := func(at time.Time) domain.ScheduledSend {
+			return buildPendingSchedule(t, "s1", domain.ScheduleKindSendText, "fixture", at, now)
+		}
+		early, late := row(now.Add(time.Hour)), row(now.Add(49*time.Hour))
+		fired := 0
+		runner := app.NewScheduleRunner(newFakeScheduledStore(), "default", func(context.Context, string, string) { fired++ })
+		defer runner.Stop()
+		runner.Schedule(early)
+		runner.Schedule(early) // same time: nothing to replace
+		runner.Schedule(late)  // later: the earlier timer stays
+		if runner.Pending() != 1 {
+			t.Fatalf("armed timers: %d, want 1", runner.Pending())
+		}
+		<-time.After(59 * time.Minute)
+		synctest.Wait()
+		if fired != 0 {
+			t.Fatalf("sent before the due time: %d", fired)
+		}
+		<-time.After(2 * time.Minute)
+		synctest.Wait()
+		if fired != 1 || runner.Pending() != 0 {
+			t.Fatalf("at T+1h: fired %d, armed %d; want 1 and 0", fired, runner.Pending())
+		}
+		runner.Schedule(late)
+		runner.Schedule(row(now.Add(30 * time.Minute))) // earlier: it replaces the later timer
+		<-time.After(time.Minute)
+		synctest.Wait()
+		if fired != 2 || runner.Pending() != 0 {
+			t.Fatalf("after the earlier move: fired %d, armed %d; want 2 and 0", fired, runner.Pending())
+		}
+	})
+}

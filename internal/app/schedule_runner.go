@@ -34,7 +34,7 @@ type ScheduleRunner struct {
 	mu     sync.Mutex
 	ctx    context.Context //nolint:containedctx // captured at Start for timer callbacks (daemon lifetime)
 	cancel context.CancelFunc
-	timers map[string]*time.Timer
+	timers map[string]armedTimer
 	// stopped flips in Stop and gates new fires: a timer callback that
 	// wins the race with Stop checks it under mu before registering in
 	// fireWg, so Stop's Wait observes every in-flight Fire (CON-05).
@@ -51,11 +51,17 @@ func NewScheduleRunner(store ScheduledStore, profile string, fire FireFunc) *Sch
 		Fire:    fire,
 		Logger:  slog.Default(),
 		Now:     time.Now,
-		timers:  make(map[string]*time.Timer),
+		timers:  make(map[string]armedTimer),
 	}
 }
 
 func runnerKey(profile, id string) string { return profile + "|" + id }
+
+// armedTimer is one armed timer and the FireAt it was armed for.
+type armedTimer struct {
+	timer *time.Timer
+	at    time.Time
+}
 
 // Start loads every pending row for the runner's profile and arms a
 // time.Timer per row. Past-due rows arm with a zero delay so the runner
@@ -127,7 +133,9 @@ func (r *ScheduleRunner) resolveInterrupted(ctx context.Context) {
 }
 
 // Schedule arms or re-arms a timer for ss. Terminal-state rows are a
-// no-op. Safe from any goroutine once Start has returned.
+// no-op. Safe from any goroutine once Start has returned. A timer that is
+// already armed and not later stays: an armed timer never moves to a later
+// time through here, so a stale copy of the row cannot postpone a newer move.
 func (r *ScheduleRunner) Schedule(ss domain.ScheduledSend) {
 	r.arm(ss)
 }
@@ -138,8 +146,8 @@ func (r *ScheduleRunner) Cancel(profile, id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := runnerKey(profile, id)
-	if t, ok := r.timers[key]; ok {
-		t.Stop()
+	if a, ok := r.timers[key]; ok {
+		a.timer.Stop()
 		delete(r.timers, key)
 	}
 }
@@ -164,8 +172,8 @@ func (r *ScheduleRunner) Stop() {
 	if r.cancel != nil {
 		r.cancel()
 	}
-	for k, t := range r.timers {
-		t.Stop()
+	for k, a := range r.timers {
+		a.timer.Stop()
 		delete(r.timers, k)
 	}
 	r.mu.Unlock()
@@ -191,8 +199,16 @@ func (r *ScheduleRunner) arm(ss domain.ScheduledSend) {
 		r.ctx = context.Background()
 	}
 	fireCtx := r.ctx
+	fireAt := ss.FireAt()
 	if old, ok := r.timers[key]; ok {
-		old.Stop()
+		// An armed timer that is not later than this one wakes the row in
+		// time: Fire reads the row and arms it again when it is not due.
+		// Keeping it stops a stale snapshot, from a callback that started
+		// before a newer move, from postponing the newer timer.
+		if !fireAt.Before(old.at) {
+			return
+		}
+		old.timer.Stop()
 	}
 	var timer *time.Timer
 	timer = time.AfterFunc(delay, func() {
@@ -203,7 +219,7 @@ func (r *ScheduleRunner) arm(ss domain.ScheduledSend) {
 		r.mu.Lock()
 		// A reschedule or cancel that took over while this callback waited
 		// for mu owns the row now.
-		if r.stopped || r.timers[key] != timer {
+		if r.stopped || r.timers[key].timer != timer {
 			r.mu.Unlock()
 			return
 		}
@@ -220,5 +236,5 @@ func (r *ScheduleRunner) arm(ss domain.ScheduledSend) {
 		defer r.fireWg.Done()
 		r.Fire(fireCtx, profile, id)
 	})
-	r.timers[key] = timer
+	r.timers[key] = armedTimer{timer: timer, at: fireAt}
 }

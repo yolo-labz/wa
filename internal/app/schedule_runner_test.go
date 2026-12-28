@@ -259,28 +259,41 @@ func TestScheduleCancelStopsTimer(t *testing.T) {
 	})
 }
 
-// TestScheduleReschedulesReplacesTimer verifies that calling Schedule a
-// second time for the same id replaces the prior timer (no double-fire).
-func TestScheduleReschedulesReplacesTimer(t *testing.T) {
+// A move to a later time keeps the earlier timer. It wakes at the old time,
+// and like ScheduleFirer.Fire it must send nothing until the stored time.
+func TestScheduleMoveToLaterSendsNothingAtTheOldTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
 		store := newFakeScheduledStore()
 		var fired atomic.Int32
-		runner := app.NewScheduleRunner(store, "default",
-			func(_ context.Context, _, _ string) { fired.Add(1) })
+		var runner *app.ScheduleRunner
+		runner = app.NewScheduleRunner(store, "default", func(_ context.Context, _, id string) {
+			got, err := store.Get(ctx, "default", id)
+			if err == nil && got.FireAt().After(time.Now()) {
+				runner.Schedule(got) // not due: wait again
+				return
+			}
+			fired.Add(1)
+		})
 		if err := runner.Start(ctx); err != nil {
 			t.Fatalf("Start: %v", err)
 		}
 
 		start := time.Now()
 		orig := mustPendingFor(t, "sch-r", start.Add(5*time.Second), start)
+		if err := store.Put(ctx, orig); err != nil {
+			t.Fatalf("Put: %v", err)
+		}
 		runner.Schedule(orig)
 
 		later, err := orig.Reschedule(start.Add(20*time.Second), start)
 		if err != nil {
 			t.Fatalf("Reschedule: %v", err)
+		}
+		if err := store.Put(ctx, later); err != nil {
+			t.Fatalf("Put: %v", err)
 		}
 		runner.Schedule(later)
 
